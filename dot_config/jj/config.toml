@@ -291,6 +291,33 @@ jj workspace list -T 'name ++ "\t" ++ root ++ "\n"' | while IFS=$'\t' read -r na
 done
 ''']
 
+
+# The two operations first move one commit onto another octopus-merge parent, then rebuild the closest merge without the now-redundant parent. This alias captures the merge before rebasing:
+
+# Use it as:
+#
+# ```sh
+#   jj octopus-absorb <source-revision> <parent-to-absorb-into>
+# ```
+#
+# For the operations in the log, that would be jj octopus-absorb qopqzxso uomoysqy.
+#
+# The alias assumes both revisions are direct parents of closest_merge(@), and that source-revision is the single commit being moved. It runs the same two rebase steps you used; it doesn’t make them transactional, so if the
+# first rebase succeeds but the second fails, inspect jj status and jj log before retrying.
+octopus-absorb = [
+  "util", "exec", "--", "bash", "-c",
+  """
+set -e
+source="$1"
+onto="$2"
+merge=$(jj log -r 'closest_merge(@)' -n1 -T 'change_id.shortest(12)' --no-graph)
+jj rebase -r "$source" --onto "$onto"
+jj rebase -s "$merge" -d "parents($merge) ~ $onto" -d "$source"
+""",
+  ""
+]
+
+
 [[--scope]]
 --when.hostnames = ["nixos-vm"]
 [--scope.signing]
