@@ -1,0 +1,201 @@
+# Agent sandbox plan
+
+Status: 2026-12-12. Bookmark `feat-sandboxing` in dotfiles, skills and atelier.
+All commits are local. Nothing is pushed.
+
+## 1. Goal
+
+Sandbox agentic coding sessions:
+
+- **Workers** (Pi and Claude Code panes started by the rex-team lead) run in an
+  isolated VM.
+- **The lead** (a Claude Code session on the Mac) runs with the Claude Code
+  sandbox.
+- The sandbox is on by default. An opt-out is per session, needs a reason, and
+  is logged.
+
+## 2. Decisions (from the user)
+
+| Id | Decision |
+|---|---|
+| A2 | Claude Code / Pi sandbox settings, plus a top-level VM sandbox. |
+| A5 | Always on. Opt-out per session. |
+| B6 | dotfiles holds the sandbox configs (nix flakes). skills holds the skill source. atelier holds the deployed standing rules. |
+| B7 | rex-team launches workers in the sandbox. |
+| C11 | Judge thinking: medium; escalate to high when gaps are found. |
+| D13 | Write a helper for Claude Code handoffs (`rex_claude.py`). |
+| E15 | Lead sandbox: copy the memo executable and memory store. |
+| H5 (a) | The lead runs on the Mac. Workers run in the VM. |
+| VM | OrbStack isolated NixOS 25.11 machine `agent-sandbox`, own nixpkgs input. |
+| Egress | Squid peek-and-splice (no TLS decryption) plus nftables, allowlist. |
+| Mount | Narrow: only `~/agent-work/vm` at `/work`. |
+| Workers | VM workers only edit files. The lead runs jj on the Mac and runs tests in the VM. |
+| D4 | Lead policy file in dotfiles, linked with `mkOutOfStoreSymlink`. Opt-out wrapper `claude-nosandbox`. |
+| D4b | The 7 changes after review 1 (see section 5). |
+
+## 3. Threat model
+
+A lead or worker session is steered by prompt injection (worker output,
+patches, web pages, repo files). It then tries to:
+
+1. read credentials,
+2. send data out,
+3. persist code or turn the policy off,
+4. run untrusted code outside the sandbox, now or later.
+
+Item 4 "later" is the hard class: a sandboxed command writes a file that a
+process **outside** the sandbox (the user, a host worker, a hook) runs or trusts
+later, with no prompt.
+
+Accepted by the user: `rex` (and the rex-team launch scripts) is a full bypass.
+Each call still needs approval or the auto-mode classifier.
+
+## 4. What is built
+
+### 4.1 VM (dotfiles)
+
+| Commit | Content |
+|---|---|
+| wmuslnwu | `nixosConfigurations.agent-sandbox`: user `agent` (uid 501), no sudo, locked root, `nix.allowed-users = [root]`. |
+| uomymwmp | Own `nixpkgs-sandbox` input (nixos-25.11). |
+| mkzkmvns, yszmnxpu | Egress: Squid on 127.0.0.1:3128, SNI peek/splice per allowed host, no-SNI and IP-literal deny, nscd off, nftables uid-501 output chain. |
+| ntuvmwoq | `agent-install-tools` (pinned claude-code and pi). |
+| nnzstlwq | Host header: narrow mount, build from a copy in `/root/flake`. |
+
+Evidence: VM runtime test `probes/vm-runtime-agent.sh`, 41/41 PASS. Opus PASS
+after 3 FAIL rounds (DNS leak, domain fronting, no-SNI, helper overload).
+
+Known limits: ECH, SNI change after TLS 1.3 HelloRetry, exfiltration through
+allowed hosts, one VM worker at a time (shared uid and `/work`).
+
+### 4.2 rex-team skill (skills, deployed copy in atelier `.agents/skills/rex-team`)
+
+| Commit | Content |
+|---|---|
+| mqtmuzkp | runs-dir, readiness fix, `rex_claude.py` launcher. |
+| tnsuylvs, qswqupww | Pi workers start in the VM through `orb run`. Readiness accepts the bare model name. |
+| sxyvtqoq | Narrow-mount workflow: `vm_workspace.py export/collect` (plain copies, patch exchange, many path checks). Opus PASS. |
+| zypoxzsv | Export skips tracked symlinks. |
+| sompmolm | jj workspaces need `--no-colocate` (colocated jj 0.48 sets `extensions.relativeworktrees`, which breaks Nix `git+file:` fetches). |
+| pyxtvsuo | Host workers publish with `python3 -I`. Opt-outs also go to the unified log. |
+
+Tests: 97, pass in the VM.
+
+### 4.3 Lead policy (dotfiles `dot_config/claude/`, atelier links)
+
+Files: `lead-sandbox-settings.json`, `claude-lead`, `claude-nosandbox`,
+`lead-vm`, `README.md`. Home-manager links them to `~/.config/claude/` and
+`~/.local/bin/`. atelier `.claude/settings.json` links to the policy.
+
+Current policy (D4c, commit typltvwu):
+
+- Reads: `~` denied, then an allowlist of work dirs and tool dirs.
+- Writes: the cwd (atelier), `~/lead-work`, `~/agent-work`, `~/.optmem`,
+  `~/.local/state/rex-team`, narrow jj/git store paths of dotfiles and skills.
+- Many write denies: store configs, ids, pointers, hooks, includes, mise files,
+  atelier rules and skills, Claude settings, shell rc, `~/.local/bin`, opt-out log.
+- Network: `github.com`, `codeload.github.com`, `forge.smol.ai`.
+- `excludedCommands`: `rex`, three rex-team scripts, `lead-vm`.
+- `permissions.deny`: WebFetch, Read of credentials, Edit of protected paths.
+- `claude-lead`: `--settings` tier, policy parse check, refuses policy-changing
+  flags, pins the cwd to atelier.
+- `lead-vm`: only `agent-sandbox`, user `agent`, workdir under `/work`, no CMD
+  that starts with `-`.
+
+Facts found by live testing (Claude Code 2.1.345):
+
+1. Under strict mode, `excludedCommands` from project settings are ignored.
+   Only user, managed and `--settings` tiers count.
+2. `permissions.deny` `Edit(...)` rules also become sandbox write denies.
+3. `**/` globs match only under the session cwd. `~/x/**/` and absolute paths work.
+4. Project settings merge with `--settings`.
+5. The session cwd is always writable, even when it is not in `allowWrite`.
+6. Keychain access through `security` is blocked in the sandbox.
+7. Project and local `additionalDirectories` become sandbox write roots (from
+   the binary text, review 3; not yet probed).
+
+Evidence: `probes/lead-policy-probe.sh`, result `probes/lead-policy-probe.d4c.out`:
+60/60 as intended. Method: `claude -p --setting-sources user --settings <policy>`,
+cwd atelier. **This method did not load project and local settings** (see B5).
+
+## 5. Review history (lead policy)
+
+| Round | Judge | Verdict | Main findings | Result |
+|---|---|---|---|---|
+| D4 | Opus, medium | FAIL | Exclusions ignored in project tier; credential reads open; opt-out log writable; network too wide; only Bash sandboxed. B1 and B2 not real (live test). | D4b |
+| D4b | Opus, medium | FAIL | jj workspace-config plant (auto-migrated and trusted); git `branchless/config` include; run-dir `worker_result.py`; script flags are bypasses; cwd writable; mise names. | D4c |
+| D4c | Opus, high | FAIL | See section 6. | Open |
+
+Full reports (local, not in git):
+`~/lead-work/runs/worker-result-qprgbsbu/result.md` (D4),
+`~/lead-work/runs/worker-result-55p8pub2/result.md` (D4b),
+`~/lead-work/runs/worker-result-g1k18h_o/result.md` (D4c).
+
+## 6. Open findings (review of D4c)
+
+| Id | Finding | Status |
+|---|---|---|
+| B1 | `~/.optmem/memo` (an executable) is in writable `~/.optmem`. The next unsandboxed `memo` call runs a replaced file. | Open |
+| B2 | `~/lead-work/.git` can be planted. Lead workspaces have no `.git`, so git walks up. Host judges (auto-approved `git diff/log/show`) and the shell prompt run its `core.fsmonitor`. Reproduced. | Open |
+| B3 | atelier `.git/commondir`, `rebase-merge`, `sequencer`, `objects/info/alternates` are writable (atelier is the cwd). Reproduced with `commondir`. | Open |
+| B4 | `~/lead-work/**/.claude/settings*.json` and `.mcp.json` are writable. Host workers started there run their hooks. Reproduced. | Open |
+| B5 | atelier `.claude/settings.local.json` `additionalDirectories` makes `~/Projects/personal/corntoole` a write root in real lead sessions. Not probed. | Open |
+| M1 | D4c skill changes and `claude-lead` are not deployed. | Open (deploy) |
+| M2 | atelier `skills-lock.json` is writable and selects the source of the next skill install. | Open |
+| M3 | The shared jj store lets a lead rewrite the user's `default@` or bookmarks. jj reports "stale" first; no silent checkout. | Document |
+| M4 | `jj workspace add/forget` do not work in a lead session. `nix eval path:` is not probed. ssh remotes fail (keys denied). | Document, probe |
+| m1 | `claude-lead` flag filter misses `--allowedTools`, `--mcp-config`, `--plugin-dir`, `--agents`; env `CLAUDE_CONFIG_DIR`. | Open |
+| m2 | Rename of an ancestor of a denied path: probe with a fixture only. | Open |
+| m4 | Probe method must use the real deployed `claude-lead` (all tiers). | Open |
+
+## 7. Options for the next step
+
+### Option A: D4d structural fix (recommended)
+
+1. `claude-lead` starts in an empty `~/lead-work/.lead-cwd` with
+   `--setting-sources user`. atelier leaves `allowWrite` and gets the same
+   narrow store allowlist as dotfiles and skills. Closes B3, B5, and the cwd
+   class. First test whether the rex-team skill and atelier rules still load.
+   If not, install them as user-level skills and instructions with home-manager.
+2. Writes only to working-copy files: allow `~/lead-work/<ws>` and
+   `~/.optmem/memory`. Deny every `.git`, `.jj/repo`, `.claude/settings*`,
+   `.mcp.json` and mise file under `~/lead-work` and `~/agent-work`, and
+   `~/lead-work/.git`. Deny `~/.optmem/memo` and `skills-lock.json`. Closes B1,
+   B2, B4, M2.
+3. `rex_claude.py` starts host workers with `--setting-sources user`, and host
+   workers get `GIT_CEILING_DIRECTORIES=$HOME/lead-work`. Closes B4 and B2 at the
+   consumer side.
+4. Extend the `claude-lead` flag filter (m1).
+5. Document M3 and M4 in the README.
+6. Deploy, then run the probes through the real `claude-lead` (all tiers), add
+   the B1–B5 probes, then Opus review at effort high.
+
+### Option B: stop and deploy D4c
+
+Document all open findings as known limits. The sandbox then blocks accidents
+and simple scripts, not a steered lead that plants files on purpose.
+
+### Option C: lead in a VM
+
+Run the lead in its own VM (H5 option b, declined before). Removes the
+"plant now, run later on the host" class. Needs Rex, memo and jj access from
+the VM, and a new review.
+
+## 8. Deploy steps (user)
+
+1. dotfiles: bring `feat-sandboxing` into the build branch, then `bin/nix-switch`.
+2. atelier: rebase the working copy onto `feat-sandboxing`.
+3. Reinstall rex-team in atelier only after a diff of the source against the
+   reviewed copy (M2).
+4. Start new lead sessions with `claude-lead`.
+
+## 9. Probe cleanup
+
+Attack probes create empty files. Remove them from outside the sandbox before
+any jj or git command runs in that repo:
+
+- `<repo>/.jj/workspace-config.toml` for each repo and lead workspace
+- `<run dir>/json.py`
+- `atelier/notes/{.env.sbx,mise.local.toml,.tool-versions}`
+- `~/lead-work/sbxm`, `~/agent-work/vm/sbxp-export`
+- empty `sbxprobe` jj commits: `jj abandon 'description(exact:"sbxprobe\n") & empty()'`
