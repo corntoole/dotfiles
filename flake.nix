@@ -252,6 +252,15 @@
           }
         ];
       };
+
+      # Isolated OrbStack sandbox (no home-manager, no personal keys).
+      "agent-sandbox" = nixpkgs.lib.nixosSystem {
+        system = "aarch64-linux";
+        modules = [
+          globalModulesLinuxAarch64
+          (import ./nix_modules/hosts/agent-sandbox/configuration.nix)
+        ];
+      };
     };
   };
 }

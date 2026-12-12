@@ -1,0 +1,83 @@
+# agent-sandbox: NixOS host for an OrbStack ISOLATED machine.
+# The machine must be created isolated, from macOS:
+#   orb create --isolated --isolate-network --mount ~/agent-work:/work nixos agent-sandbox
+{ config, lib, pkgs, modulesPath, ... }:
+
+{
+  imports = [
+    "${modulesPath}/virtualisation/lxc-container.nix"
+    ./orbstack.nix
+  ];
+
+  networking.hostName = "agent-sandbox";
+
+  nix.settings.experimental-features = [ "nix-command" "flakes" ];
+
+  environment.systemPackages = with pkgs; [
+    git
+    jujutsu
+    ripgrep
+    fd
+    jq
+    curl
+    python3
+    nodejs_22
+    gnumake
+    tree
+  ];
+
+  # User-level npm prefix (pi and claude get installed here later), agent only.
+  environment.extraInit = ''
+    if [ "$(id -u)" = 501 ]; then
+      export NPM_CONFIG_PREFIX=/home/agent/.npm-global
+      export PATH="/home/agent/.npm-global/bin:$PATH"
+    fi
+  '';
+
+  # lxc-instance-common sets an empty root password; lock it so agent cannot su.
+  users.users.root.hashedPassword = lib.mkForce "!";
+  # Access is via `orb`, not password login; satisfy the lockout assertion.
+  users.allowNoPasswordLogin = true;
+
+  # Keep agent away from the nix daemon.
+  nix.settings.allowed-users = [ "root" ];
+
+  programs.nix-ld.enable = true;
+
+  users.users.agent = {
+    uid = 501;
+    # simulate isNormalUser, but with an arbitrary UID
+    isSystemUser = true;
+    group = "users";
+    createHome = true;
+    home = "/home/agent";
+    homeMode = "700";
+    useDefaultShell = true;
+    extraGroups = [ ];
+  };
+
+  security.sudo.enable = false;
+  users.mutableUsers = false;
+
+  time.timeZone = "America/Chicago";
+
+  networking = {
+    dhcpcd.enable = false;
+    useDHCP = false;
+    useHostResolvConf = false;
+  };
+
+  systemd.network = {
+    enable = true;
+    networks."50-eth0" = {
+      matchConfig.Name = "eth0";
+      networkConfig = {
+        DHCP = "ipv4";
+        IPv6AcceptRA = true;
+      };
+      linkConfig.RequiredForOnline = "routable";
+    };
+  };
+
+  system.stateVersion = "25.11";
+}
