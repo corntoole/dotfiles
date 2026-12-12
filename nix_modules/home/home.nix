@@ -43,6 +43,8 @@ in
     ".config/jj/config.toml".source = ../../dot_config/jj/config.toml;
     ".config/nvim".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/nvim";
     ".config/lazyvim".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/lazyvim";
+    ".config/claude/lead-sandbox-settings.json".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/lead-sandbox-settings.json";
+    ".local/bin/claude-nosandbox".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/claude-nosandbox";
   };
 
   home.sessionVariables = {

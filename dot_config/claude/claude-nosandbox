@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Run Claude Code with the sandbox disabled. Every use is logged.
+# Usage: claude-nosandbox --reason TEXT [claude args...]
+set -euo pipefail
+
+usage() {
+  echo "usage: claude-nosandbox --reason TEXT [claude args...]" >&2
+}
+
+reason=""
+if [[ "${1:-}" == "--reason" ]]; then
+  reason="${2:-}"
+  shift
+  [[ $# -gt 0 ]] && shift
+fi
+
+if [[ -z "${reason//[[:space:]]/}" ]]; then
+  usage
+  echo "claude-nosandbox: a non-empty --reason is required" >&2
+  exit 2
+fi
+
+state_dir="${REX_TEAM_STATE_DIR:-$HOME/.local/state/rex-team}"
+mkdir -p "$state_dir"
+chmod 700 "$state_dir"
+
+python3 -c '
+import json, os, sys, time
+reason, cwd = sys.argv[1], sys.argv[2]
+rec = {
+    "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    "script": "claude-nosandbox",
+    "reason": reason,
+    "cwd": cwd,
+    "pid": os.getpid(),
+    "details": {"args": sys.argv[3:]},
+}
+print(json.dumps(rec))
+' "$reason" "$PWD" "$@" >> "$state_dir/sandbox-optout.log"
+
+echo "WARNING: Claude Code sandbox OFF for this session (opt-out): $reason" >&2
+exec claude --settings '{"sandbox":{"enabled":false}}' "$@"

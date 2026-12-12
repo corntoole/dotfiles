@@ -1,0 +1,58 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "autoAllowBashIfSandboxed": false,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": ["orb", "rex", "nix"],
+    "filesystem": {
+      "allowWrite": [
+        "~/lead-work",
+        "~/agent-work",
+        "~/Projects",
+        "~/.optmem",
+        "~/.local/state/rex-team"
+      ],
+      "denyRead": [
+        "~/.ssh",
+        "~/.gnupg",
+        "~/.aws",
+        "~/.config/gh",
+        "~/.pi/agent/auth.json",
+        "~/Library/Keychains",
+        "~/.netrc",
+        "**/.env",
+        "**/.env.*"
+      ],
+      "denyWrite": [
+        "~/.claude/settings.json",
+        "~/.claude/settings.local.json",
+        "~/.config/claude",
+        "~/.dotfiles",
+        "~/Projects/Git/dotfiles/dot_config/claude",
+        "~/Projects/personal/corntoole/atelier/.claude",
+        "~/.bashrc",
+        "~/.bash_profile",
+        "~/.profile",
+        "~/.zshrc",
+        "~/.zprofile",
+        "~/.local/bin/claude-nosandbox"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "codeload.github.com",
+        "objects.githubusercontent.com",
+        "api.github.com",
+        "forge.smol.ai",
+        "cache.nixos.org",
+        "flakehub.com",
+        "api.flakehub.com",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org"
+      ]
+    }
+  }
+}
