@@ -1,6 +1,8 @@
 # agent-sandbox: NixOS host for an OrbStack ISOLATED machine.
 # The machine must be created isolated, from macOS:
-#   orb create --isolated --isolate-network --mount ~/agent-work:/work nixos agent-sandbox
+#   orb create --isolated --isolate-network --mount "$HOME/agent-work/vm:/work" --user agent nixos:25.11 agent-sandbox
+#   Mount ONLY ~/agent-work/vm: VM uid 501 equals the Mac user, so anything
+#   mounted is writable by agents. Build from a copy pushed to /root/flake.
 { config, lib, pkgs, modulesPath, ... }:
 
 {
