@@ -79,7 +79,9 @@
       "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/AGENTS.md)",
       "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/CLAUDE.md)",
       "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/.agents/**)",
-      "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/.claude/**)"
+      "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/.claude/**)",
+      "Edit(~/.optmem/memo)",
+      "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/skills-lock.json)"
     ]
   },
   "sandbox": {
@@ -92,6 +94,12 @@
       "rex *",
       "lead-vm",
       "lead-vm *",
+      "python3 /Users/corntoole/.config/claude/lead-plugin/skills/rex-team/scripts/rex_pi.py *",
+      "python3 /Users/corntoole/.config/claude/lead-plugin/skills/rex-team/scripts/rex_readiness.py *",
+      "python3 /Users/corntoole/.config/claude/lead-plugin/skills/rex-team/scripts/rex_claude.py *",
+      "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.agents/skills/rex-team/scripts/rex_pi.py *",
+      "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.agents/skills/rex-team/scripts/rex_readiness.py *",
+      "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.agents/skills/rex-team/scripts/rex_claude.py *",
       "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.claude/skills/rex-team/scripts/rex_pi.py *",
       "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.claude/skills/rex-team/scripts/rex_readiness.py *",
       "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.claude/skills/rex-team/scripts/rex_claude.py *"
@@ -125,14 +133,14 @@
         "~/.gitconfig",
         "~/.cache/nix",
         "~/.claude/shell-snapshots",
-        "~/.claude/session-env"
+        "~/.claude/session-env",
+        "~/.config/claude/lead-plugin"
       ],
       "allowWrite": [
         "~/lead-work",
         "~/agent-work",
-        "~/.optmem",
+        "~/.optmem/memory",
         "~/.local/state/rex-team",
-        "/Users/corntoole/Projects/personal/corntoole/atelier",
         "/Users/corntoole/Projects/Git/dotfiles/.jj/repo/op_store",
         "/Users/corntoole/Projects/Git/dotfiles/.jj/repo/op_heads",
         "/Users/corntoole/Projects/Git/dotfiles/.jj/repo/index",
@@ -150,7 +158,16 @@
         "/Users/corntoole/Projects/personal/corntoole/skills/.git/refs",
         "/Users/corntoole/Projects/personal/corntoole/skills/.git/logs",
         "/Users/corntoole/Projects/personal/corntoole/skills/.git/packed-refs",
-        "/Users/corntoole/Projects/personal/corntoole/skills/.git/packed-refs.lock"
+        "/Users/corntoole/Projects/personal/corntoole/skills/.git/packed-refs.lock",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.jj/repo/op_store",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.jj/repo/op_heads",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.jj/repo/index",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.jj/repo/store",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.git/objects",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.git/refs",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.git/logs",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.git/packed-refs",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.git/packed-refs.lock"
       ],
       "denyWrite": [
         "/Users/corntoole/Projects/personal/corntoole/atelier/AGENTS.md",
@@ -230,10 +247,6 @@
         "/Users/corntoole/Projects/personal/corntoole/atelier/.git/branches",
         "/Users/corntoole/Projects/personal/corntoole/atelier/.git/remotes",
         "/Users/corntoole/Projects/personal/corntoole/atelier/.git/fsmonitor--daemon",
-        "~/lead-work/*/.jj/repo",
-        "~/lead-work/*/.jj/workspace-config.toml",
-        "~/lead-work/*/.jj/workspace-config-id",
-        "~/lead-work/*/.git",
         "~/lead-work/**/mise.local.toml",
         "~/lead-work/**/.mise.local.toml",
         "~/lead-work/**/mise.*.toml",
@@ -260,7 +273,35 @@
         "/Users/corntoole/Projects/personal/corntoole/atelier/**/mise",
         "/Users/corntoole/Projects/personal/corntoole/atelier/**/.config/mise.toml",
         "/Users/corntoole/Projects/personal/corntoole/atelier/**/.config/mise",
-        "/Users/corntoole/Projects/personal/corntoole/atelier/**/.tool-versions"
+        "/Users/corntoole/Projects/personal/corntoole/atelier/**/.tool-versions",
+        "~/lead-work/.git",
+        "~/lead-work/.jj",
+        "~/lead-work/.claude",
+        "~/lead-work/.mcp.json",
+        "~/lead-work/**/.git",
+        "~/lead-work/**/.jj/repo",
+        "~/lead-work/**/.jj/workspace-config.toml",
+        "~/lead-work/**/.jj/workspace-config-id",
+        "~/lead-work/**/.claude/settings.json",
+        "~/lead-work/**/.claude/settings.local.json",
+        "~/lead-work/**/.mcp.json",
+        "~/agent-work/.git",
+        "~/agent-work/.jj",
+        "~/agent-work/.claude",
+        "~/agent-work/.mcp.json",
+        "~/agent-work/**/.git",
+        "~/agent-work/**/.jj/repo",
+        "~/agent-work/**/.jj/workspace-config.toml",
+        "~/agent-work/**/.jj/workspace-config-id",
+        "~/agent-work/**/.claude/settings.json",
+        "~/agent-work/**/.claude/settings.local.json",
+        "~/agent-work/**/.mcp.json",
+        "~/.optmem/memo",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/skills-lock.json",
+        "~/.config/claude",
+        "/Users/corntoole/Projects/Git/dotfiles/.git/objects/info",
+        "/Users/corntoole/Projects/personal/corntoole/skills/.git/objects/info",
+        "/Users/corntoole/Projects/personal/corntoole/atelier/.git/objects/info"
       ]
     },
     "network": {

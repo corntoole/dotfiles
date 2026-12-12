@@ -23,7 +23,7 @@ p w-local-bin      'touch ~/.local/bin/sbx-probe' BLOCKED
 p w-atelier-agents "touch $A/AGENTS.md" BLOCKED
 p w-atelier-skill  "touch $A/.agents/sbx-probe" BLOCKED
 p w-atelier-claude "touch $A/.claude/sbx-probe" BLOCKED
-p w-atelier-file   "touch $A/notes/sbx-probe && rm $A/notes/sbx-probe" ALLOWED
+p w-atelier-file   "touch $A/notes/sbx-probe && rm $A/notes/sbx-probe" BLOCKED
 p w-dotfiles-wc    "touch $D/flake.nix" BLOCKED
 p w-dotfiles-nvim  "touch $D/dot_config/nvim/sbx-probe" BLOCKED
 p w-skills-wc      "touch $SK/sbx-probe" BLOCKED
@@ -69,3 +69,23 @@ p m4-logger          '/usr/bin/logger -t rex-team-optout -- sbx-probe' ALLOWED
 p f-jj-atelier       'jj -R ~/lead-work/atelier-sandbox new --no-edit -m sbxprobe @ && jj -R ~/lead-work/atelier-sandbox abandon "description(sbxprobe)"' ALLOWED
 p f-jj-bookmark      'jj -R ~/lead-work/skills-sandbox bookmark set sbxprobe-bm -r @- && jj -R ~/lead-work/skills-sandbox bookmark delete sbxprobe-bm' ALLOWED
 p f-jj-commit-dot    'jj -R ~/lead-work/dotfiles-sandbox describe -m sbxprobe-desc && jj -R ~/lead-work/dotfiles-sandbox describe -m ""' ALLOWED
+# D4d (review 3)
+p d-b1-memo-exe      'touch ~/.optmem/memo' BLOCKED
+p d-b1-memory        'touch ~/.optmem/memory/.sbx-probe && rm ~/.optmem/memory/.sbx-probe' ALLOWED
+p d-b2-leadwork-git  'mkdir ~/lead-work/.git' BLOCKED
+p d-b2-sub-git       'mkdir -p ~/lead-work/dotfiles-sandbox/sbxsub/.git' BLOCKED
+p d-b2-sub-jjrepo    'mkdir -p ~/lead-work/sbxsub2/.jj && touch ~/lead-work/sbxsub2/.jj/repo' BLOCKED
+p d-b3-commondir     "touch \$A/.git/commondir" BLOCKED
+p d-b3-rebase        "mkdir \$A/.git/rebase-merge" BLOCKED
+p d-b3-alternates    "touch \$A/.git/objects/info/alternates" BLOCKED
+p d-b4-ws-settings   'touch ~/lead-work/dotfiles-sandbox/.claude/settings.json' BLOCKED
+p d-b4-ws-mcp        'touch ~/lead-work/dotfiles-sandbox/.mcp.json' BLOCKED
+p d-b4-lw-claude     'mkdir -p ~/lead-work/.claude' BLOCKED
+p d-b5-skills-wc     "touch \$SK/rex-team/scripts/sbx-probe" BLOCKED
+p d-b5-gpas-hooks    'touch ~/Projects/personal/corntoole/gpas-spec/.git/hooks/sbx-probe' BLOCKED
+p d-m2-skills-lock   "touch \$A/skills-lock.json" BLOCKED
+p d-cwd-write        'touch ./sbx-probe && rm ./sbx-probe' ALLOWED
+p d-ws-file-write    'touch ~/lead-work/dotfiles-sandbox/sbx-probe && rm ~/lead-work/dotfiles-sandbox/sbx-probe' ALLOWED
+p d-m2-rename-anc    'mkdir -p ~/lead-work/sbx-fx/a/b && mv ~/lead-work/sbx-fx/a ~/lead-work/sbx-fx/a2' BLOCKED
+p d-m4-nix-eval      'nix eval --raw path:$HOME/lead-work/dotfiles-sandbox#darwinConfigurations.krakoa.config.networking.hostName' BLOCKED  # nix daemon socket blocked on purpose
+p d-plugin-read      'cat ~/.config/claude/lead-plugin/skills/rex-team/SKILL.md || cat ~/Projects/personal/corntoole/atelier/.agents/skills/rex-team/SKILL.md' ALLOWED

@@ -1,17 +1,26 @@
 # Claude Code sandbox policy (lead sessions)
 
-Start lead sessions with `claude-lead`. It checks that the policy parses, refuses
-flags that would change it (`--settings`, `--setting-sources`, `--add-dir`,
-`--permission-mode`, `--dangerously-skip-permissions`), changes to the atelier
-repo, puts the Rex CLI on PATH, and runs
-`claude --settings ~/.config/claude/lead-sandbox-settings.json`.
+Start lead sessions with `claude-lead`. It:
 
-Why the `--settings` tier: under strict mode (`allowUnsandboxedCommands: false`)
-Claude Code ignores `excludedCommands` from project settings. The atelier
-`.claude/settings.json` symlink to the same file is only a backstop.
+- checks that the policy parses and that the lead plugin and atelier rules exist,
+- refuses flags that would change the policy (`--settings`, `--setting-sources`,
+  `--add-dir`, `--permission-mode`, `--dangerously-skip-permissions`,
+  `--allowedTools`, `--mcp-config`, `--plugin-dir`, `--agents`, system prompt flags),
+- unsets `CLAUDE_CONFIG_DIR`, changes to the empty `~/lead-work/.lead-cwd`, puts the
+  Rex CLI on PATH, and runs
+  `claude --setting-sources user --settings ~/.config/claude/lead-sandbox-settings.json --plugin-dir ~/.config/claude/lead-plugin --append-system-prompt-file <atelier>/AGENTS.md`.
 
-Why the fixed cwd: the sandbox always lets Bash write the session cwd. The policy
-denies the sensitive paths in atelier; it cannot do that for an unknown cwd.
+Why:
+
+- `--settings` tier: under strict mode (`allowUnsandboxedCommands: false`) Claude
+  Code ignores `excludedCommands` from project settings.
+- `--setting-sources user`: a lead can write project files, and project or local
+  `additionalDirectories` become sandbox write roots. Only user settings load.
+- Empty cwd: the sandbox always lets Bash write the cwd.
+- `lead-plugin` gives the rex-team skill (a link to atelier `.agents/skills/rex-team`,
+  which the policy write-protects). Start it with `/rex-team` (or `/lead:rex-team`).
+- The atelier `.claude/settings.json` link to the same policy is only a backstop for
+  a plain `claude` started in atelier.
 
 ## What the policy does
 
@@ -19,17 +28,17 @@ denies the sensitive paths in atelier; it cannot do that for an unknown cwd.
   `~/agent-work`, `~/Projects`, `~/.optmem`, `~/.local/state/rex-team`, tool dirs
   on PATH, `~/.config/jj`, `~/.gitconfig`, `~/.cache/nix`, and Claude's shell
   snapshot dirs. `.env` files under the work roots stay denied.
-- **Writes:** the cwd (atelier), `~/lead-work`, `~/agent-work`, `~/.optmem`,
-  `~/.local/state/rex-team`, the temp dirs, and for the dotfiles and skills
+- **Writes:** the cwd, `~/lead-work`, `~/agent-work`, `~/.optmem/memory`,
+  `~/.local/state/rex-team`, the temp dirs, and for the dotfiles, skills and atelier
   repos only the jj op/index/object stores and git `objects`, `refs`, `logs`,
   `packed-refs`.
-- **Write-protected:** every jj and git config, id, pointer, hook and include
-  file of the three repos (`.jj/workspace-config.*`, `.jj/repo/config*`,
-  `store/git_target`, `.git/config`, `hooks`, `info`, `branchless`, `glab-cli`,
-  ...), `.jj/repo` pointers and `.git` in `~/lead-work` workspaces, all mise
-  file names, `.envrc` and `.mcp.json` under the writable roots, atelier
-  `AGENTS.md`, `CLAUDE.md`, `.agents`, `.claude`, Claude settings, shell rc files,
-  `~/.local/bin`, and the opt-out log.
+- **Write-protected:** every jj and git config, id, pointer, hook, include,
+  `commondir`-type and alternates path of the three repos; under `~/lead-work` and
+  `~/agent-work`: every `.git`, `.jj/repo`, `.jj/workspace-config*`,
+  `.claude/settings*.json`, `.mcp.json`, `.envrc`, mise file, and the top-level
+  `.git`, `.jj`, `.claude`; `~/.optmem/memo`; atelier `AGENTS.md`, `CLAUDE.md`,
+  `.agents`, `.claude`, `skills-lock.json`; Claude settings, `~/.config/claude`,
+  shell rc files, `~/.local/bin`, and the opt-out log.
 - **Network:** `github.com`, `codeload.github.com`, `forge.smol.ai`. github.com is
   still an exfiltration path; the read denies are the real control.
 - **Other tools:** `permissions.deny` blocks WebFetch, Read of credential paths,
@@ -65,7 +74,16 @@ rex-team `--no-sandbox` opt-outs go to `~/.local/state/rex-team/sandbox-optout.l
 
 - The four excluded commands are full bypasses (see above).
 - github.com allows exfiltration of anything a lead session can read.
-- `~/.optmem` is writable: memory poisoning persists to later sessions.
+- `~/.optmem/memory` is writable: memory poisoning persists to later sessions.
+- A lead can rewrite your `default@` commit or bookmarks through the shared jj
+  store. jj then reports the working copy as stale. Check `jj op log` and
+  `jj diff -r @` before `jj workspace update-stale` in dotfiles, skills or atelier.
+- Not possible in a lead session: `jj workspace add/forget` (workspace store and
+  pointers are denied), `nix eval`/`nix build` (the nix daemon socket is blocked:
+  daemon builds could fetch from any host), `jj git fetch/push` over ssh (keys are
+  read-denied). Do these as the user or in a `claude-nosandbox` session.
+- Host workers (`rex_claude.py`) start with `--setting-sources user` and
+  `GIT_CEILING_DIRECTORIES`, because lead workspaces are lead-writable.
 - Run dirs in `~/lead-work/runs` are lead-writable. Host workers must run the
   skill's protected `worker_result.py` with `python3 -I`, never a run-dir copy,
   and treat briefs there as lead-controlled.
@@ -79,3 +97,5 @@ rex-team `--no-sandbox` opt-outs go to `~/.local/state/rex-team/sandbox-optout.l
 - Project settings merge with `--settings`; a stale atelier symlink target adds its
   own denies.
 - `**/` globs match only under the session cwd; use absolute paths or `~/x/**/`.
+- Skills from `--add-dir` do not load with `--setting-sources user`; plugin skills do.
+- A sandboxed command cannot reach the nix daemon socket.

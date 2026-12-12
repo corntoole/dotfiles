@@ -1,26 +1,40 @@
 #!/usr/bin/env bash
-# Launch a Claude Code lead session with the sandbox policy passed via --settings.
-# excludedCommands only count in user/managed/--settings tiers under strict mode.
-# The session cwd is always writable by the sandbox, so the cwd is pinned to atelier,
-# whose sensitive paths the policy denies.
+# Launch a Claude Code lead session under the sandbox policy.
+# - --settings tier: excludedCommands only count in user/managed/--settings tiers under strict mode.
+# - --setting-sources user: project and local settings (which a lead can write, and whose
+#   additionalDirectories become write roots) are not loaded.
+# - cwd ~/lead-work/.lead-cwd: the cwd is always writable, so it is an empty dir under the
+#   lead's normal write root.
+# - The rex-team skill comes from the "lead" plugin; atelier AGENTS.md is appended to the prompt.
 set -euo pipefail
 
 settings="$HOME/.config/claude/lead-sandbox-settings.json"
-atelier="$HOME/Projects/personal/corntoole/atelier"
+plugin="$HOME/.config/claude/lead-plugin"
+rules="$HOME/Projects/personal/corntoole/atelier/AGENTS.md"
+cwd="$HOME/lead-work/.lead-cwd"
 rex_bin_dir="/Users/corntoole/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
 
-if ! /usr/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["sandbox"]["enabled"] is True' "$settings" 2>/dev/null; then
-  echo "claude-lead: sandbox policy missing or invalid: $settings" >&2
-  exit 2
-fi
+die() { echo "claude-lead: $*" >&2; exit 2; }
+
+/usr/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["sandbox"]["enabled"] is True' "$settings" 2>/dev/null \
+  || die "sandbox policy missing or invalid: $settings"
+[[ -f "$plugin/.claude-plugin/plugin.json" && -f "$plugin/skills/rex-team/SKILL.md" ]] || die "lead plugin missing: $plugin"
+[[ -f "$rules" ]] || die "atelier rules missing: $rules"
+
 for arg in "$@"; do
   case "$arg" in
-    --settings|--settings=*|--setting-sources|--setting-sources=*|--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode|--permission-mode=*|--add-dir|--add-dir=*)
-      echo "claude-lead: refusing $arg (it would change the lead policy); use claude-nosandbox --reason instead" >&2
-      exit 2 ;;
+    --settings|--settings=*|--setting-sources|--setting-sources=*|--add-dir|--add-dir=*|\
+    --dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode|--permission-mode=*|\
+    --allowedTools|--allowedTools=*|--allowed-tools|--allowed-tools=*|--mcp-config|--mcp-config=*|\
+    --plugin-dir|--plugin-dir=*|--agents|--agents=*|--system-prompt|--system-prompt=*|--system-prompt-file|--system-prompt-file=*|\
+    --append-system-prompt|--append-system-prompt=*|--append-system-prompt-file|--append-system-prompt-file=*)
+      die "refusing $arg (it would change the lead policy); use claude-nosandbox --reason instead" ;;
   esac
 done
 
-cd "$atelier"
+unset CLAUDE_CONFIG_DIR
+mkdir -p "$cwd"; chmod 700 "$cwd"
+cd "$cwd"
 export PATH="$rex_bin_dir:$PATH"
-exec claude --settings "$settings" "$@"
+exec claude --setting-sources user --settings "$settings" --plugin-dir "$plugin" \
+  --append-system-prompt-file "$rules" "$@"
