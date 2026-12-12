@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
 # Launch a Claude Code lead session with the sandbox policy passed via --settings.
-# (excludedCommands only count in user/managed/--settings tiers under strict mode.)
+# excludedCommands only count in user/managed/--settings tiers under strict mode.
+# The session cwd is always writable by the sandbox, so the cwd is pinned to atelier,
+# whose sensitive paths the policy denies.
 set -euo pipefail
 
 settings="$HOME/.config/claude/lead-sandbox-settings.json"
-if [[ ! -f "$settings" || ! -r "$settings" ]]; then
-  echo "claude-lead: settings file not readable: $settings" >&2
+atelier="$HOME/Projects/personal/corntoole/atelier"
+rex_bin_dir="/Users/corntoole/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
+
+if ! /usr/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["sandbox"]["enabled"] is True' "$settings" 2>/dev/null; then
+  echo "claude-lead: sandbox policy missing or invalid: $settings" >&2
   exit 2
 fi
+for arg in "$@"; do
+  case "$arg" in
+    --settings|--settings=*|--setting-sources|--setting-sources=*|--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode|--permission-mode=*|--add-dir|--add-dir=*)
+      echo "claude-lead: refusing $arg (it would change the lead policy); use claude-nosandbox --reason instead" >&2
+      exit 2 ;;
+  esac
+done
 
-REX_BIN_DIR="${REX_BIN_DIR:-/Users/corntoole/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS}"
-export PATH="$REX_BIN_DIR:$PATH"
-
+cd "$atelier"
+export PATH="$rex_bin_dir:$PATH"
 exec claude --settings "$settings" "$@"

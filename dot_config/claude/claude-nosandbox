@@ -2,6 +2,7 @@
 # Run Claude Code with the sandbox disabled. Every use is logged.
 # Usage: claude-nosandbox --reason TEXT [claude args...]
 set -euo pipefail
+umask 077
 
 usage() {
   echo "usage: claude-nosandbox --reason TEXT [claude args...]" >&2
@@ -33,7 +34,7 @@ chmod 700 "$state_dir"
 parent_cmd="$(ps -o command= -p "$PPID" 2>/dev/null || true)"
 tty_name="$(tty 2>/dev/null)" || tty_name=none
 
-json="$(python3 -c '
+json="$(/usr/bin/python3 -I -c '
 import json, os, sys, time
 reason, cwd, ppid, pcmd, tty, user = sys.argv[1:7]
 rec = {
