@@ -7,6 +7,7 @@
   imports = [
     "${modulesPath}/virtualisation/lxc-container.nix"
     ./orbstack.nix
+    ./egress.nix
   ];
 
   networking.hostName = "agent-sandbox";
@@ -31,6 +32,10 @@
     if [ "$(id -u)" = 501 ]; then
       export NPM_CONFIG_PREFIX=/home/agent/.npm-global
       export PATH="/home/agent/.npm-global/bin:$PATH"
+      export http_proxy=http://127.0.0.1:3128 https_proxy=http://127.0.0.1:3128
+      export HTTP_PROXY=http://127.0.0.1:3128 HTTPS_PROXY=http://127.0.0.1:3128
+      export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+      export NODE_USE_ENV_PROXY=1
     fi
   '';
 
