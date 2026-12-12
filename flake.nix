@@ -3,6 +3,9 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # Own pin for the agent-sandbox OrbStack machine, so it matches the NixOS
+    # release OrbStack installs and updates without touching the other hosts.
+    nixpkgs-sandbox.url = "github:NixOS/nixpkgs/nixos-25.11";
     determinate.url = "https://flakehub.com/f/DeterminateSystems/determinate/0.1";
     nix-darwin.url = "github:LnL7/nix-darwin/master";
     nix-darwin.inputs.nixpkgs.follows = "nixpkgs";
@@ -12,7 +15,7 @@
     };
   };
 
-  outputs = inputs@{ self, nixpkgs, determinate, nix-darwin, home-manager }:
+  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, determinate, nix-darwin, home-manager }:
   let
     configuration = { lib, pkgs, ... }: {
       # List packages installed in system profile. To search by name, run:
@@ -254,7 +257,7 @@
       };
 
       # Isolated OrbStack sandbox (no home-manager, no personal keys).
-      "agent-sandbox" = nixpkgs.lib.nixosSystem {
+      "agent-sandbox" = nixpkgs-sandbox.lib.nixosSystem {
         system = "aarch64-linux";
         modules = [
           globalModulesLinuxAarch64
