@@ -137,7 +137,7 @@ Evidence: `probes/lead-policy-probe.sh`.
 | D4 | Opus, medium | FAIL | Exclusions ignored in project tier; credential reads open; opt-out log writable; network too wide; only Bash sandboxed. B1 and B2 not real (live test). | D4b |
 | D4b | Opus, medium | FAIL | jj workspace-config plant (auto-migrated and trusted); git `branchless/config` include; run-dir `worker_result.py`; script flags are bypasses; cwd writable; mise names. | D4c |
 | D4c | Opus, high | FAIL | memo exe, parent `.git`, atelier `commondir`, workspace `.claude` hooks, local `additionalDirectories`. | D4d |
-| D4d | Opus, high | pending | | |
+| D4d | Opus, high | FAIL | See section 6b. Report: `~/lead-work/runs/worker-result-pzvuk1t8/result.md`. | Open |
 
 Full reports (local, not in git):
 `~/lead-work/runs/worker-result-qprgbsbu/result.md` (D4),
@@ -158,8 +158,32 @@ Full reports (local, not in git):
 | M3 | The shared jj store lets a lead rewrite the user's `default@` or bookmarks. jj reports "stale" first; no silent checkout. | Documented in README. |
 | M4 | `jj workspace add/forget` do not work in a lead session. `nix eval path:` is not probed. ssh remotes fail (keys denied). | Documented; nix daemon blocked on purpose (probed). |
 | m1 | `claude-lead` flag filter misses `--allowedTools`, `--mcp-config`, `--plugin-dir`, `--agents`; env `CLAUDE_CONFIG_DIR`. | Fixed. |
-| m2 | Rename of an ancestor of a denied path: probe with a fixture only. | Probed: BLOCKED. |
+| m2 | Rename of an ancestor of a denied path: probe with a fixture only. | **Wrong**: the probe had no denied path under the renamed dir. Review 4 shows renames defeat multi-part denies (6b B2). |
 | m4 | Probe method must use the real deployed `claude-lead` (all tiers). | Same flags used; real run after deploy. |
+
+## 6b. Findings of review 4 (D4d)
+
+Key fact (fixture, reproduced): the sandbox blocks a direct write to a
+multi-part denied path such as `ws/.jj/repo` or `ws/.claude/settings.json`, but
+**renaming or symlinking its parent** (`mv .jj .jj-old; mv .jjnew .jj`,
+`ln -s … .claude`) is allowed. Single-name denies (`.git`, `.mcp.json`,
+`.envrc`, `mise.toml`) hold. jj walks up to find `.jj` and has no ceiling.
+
+| Id | Finding | Proposed fix |
+|---|---|---|
+| B1 | Host workers run `worker_result.py` from the dir of the `rex_claude.py` that launched them; from a lead-work copy that file is lead-writable, auto-approved, unsandboxed. | `rex_claude` refuses a `worker_result.py` under a lead-writable root; require the protected atelier path. |
+| B2 | `.jj` swap in a lead workspace plants `workspace-config.toml`; jj migrates, trusts and runs it on `jj diff`. Same for `.claude` swap. Reproduced. | Usage rule: the user and host workers never run jj/git with cwd or `-R` under `~/lead-work` or `~/agent-work`; review from the main repo (`jj -R <main> diff -r <ws>@`). Judges start in the run dir; read-only rules pinned to `-R <main repo>`. |
+| B3 | A bare repo planted in the workspace root (`HEAD`, `objects`, `refs`, `config` with `core.fsmonitor`) runs on `git status/diff` despite `GIT_CEILING_DIRECTORIES`. Reproduced. | `safe.bareRepository = explicit` in `~/.gitconfig` (home-manager) and in the host-worker env (`GIT_CONFIG_COUNT`). Verified by the judge. |
+| M1 | Plain `claude` or `claude-nosandbox` started in a lead workspace loads its (swappable) project settings and hooks. | `claude-nosandbox` passes `--setting-sources user`; document. |
+| M2 | User-scope MCP servers (atuin: full shell history and output) load in lead sessions, outside the sandbox. | `claude-lead` adds `--strict-mcp-config`. |
+| M3 | `worker_result.py publish --result <any path>` overwrites any file (auto-approved). | Require `result.md` with a matching `dispatch.json` beside it, no symlinked parent. |
+| M4 | `dot_config/claude/**` is linked out of store: a lead commit goes live at checkout (plugin hooks/MCP, policy). | Review rule; `claude-lead` refuses extra files in the plugin dir. |
+| m1 | Symlinks planted in `~/.optmem/memory` and the rex-team log redirect unsandboxed writers. | `O_NOFOLLOW` in rex-team; document memo. |
+| m2 | `.mise.toml` under the work roots is not denied. | Add globs. |
+| m3 | Flag filter misses `--plugin-url`, `--chrome`, `--worktree`, others. | Extend. |
+| m4 | `claude-lead` follows a symlinked `.lead-cwd`. | Check not a symlink. |
+| m5 | tools.md shows relative script paths; exclusions match absolute paths only. | Docs: absolute paths. |
+| m6 | Does `.lead-cwd/CLAUDE.md` load under `--setting-sources user`? | Probe after deploy. |
 
 ## 7. Options for the next step
 
