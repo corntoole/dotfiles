@@ -8,6 +8,7 @@
     "${modulesPath}/virtualisation/lxc-container.nix"
     ./orbstack.nix
     ./egress.nix
+    ./agent-tools.nix
   ];
 
   networking.hostName = "agent-sandbox";
@@ -36,6 +37,10 @@
       export HTTP_PROXY=http://127.0.0.1:3128 HTTPS_PROXY=http://127.0.0.1:3128
       export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
       export NODE_USE_ENV_PROXY=1
+      export NODE_NO_WARNINGS=1
+      export DISABLE_AUTOUPDATER=1
+      export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+      export DISABLE_TELEMETRY=1
     fi
   '';
 
