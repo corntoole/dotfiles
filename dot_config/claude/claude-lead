@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Launch a Claude Code lead session with the sandbox policy passed via --settings.
+# (excludedCommands only count in user/managed/--settings tiers under strict mode.)
+set -euo pipefail
+
+settings="$HOME/.config/claude/lead-sandbox-settings.json"
+if [[ ! -f "$settings" || ! -r "$settings" ]]; then
+  echo "claude-lead: settings file not readable: $settings" >&2
+  exit 2
+fi
+
+REX_BIN_DIR="${REX_BIN_DIR:-/Users/corntoole/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS}"
+export PATH="$REX_BIN_DIR:$PATH"
+
+exec claude --settings "$settings" "$@"

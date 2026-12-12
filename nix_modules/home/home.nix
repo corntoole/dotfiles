@@ -45,6 +45,8 @@ in
     ".config/lazyvim".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/lazyvim";
     ".config/claude/lead-sandbox-settings.json".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/lead-sandbox-settings.json";
     ".local/bin/claude-nosandbox".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/claude-nosandbox";
+    ".local/bin/claude-lead".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/claude-lead";
+    ".local/bin/lead-vm".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/lead-vm";
   };
 
   home.sessionVariables = {

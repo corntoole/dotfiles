@@ -8,11 +8,17 @@ usage() {
 }
 
 reason=""
-if [[ "${1:-}" == "--reason" ]]; then
-  reason="${2:-}"
-  shift
-  [[ $# -gt 0 ]] && shift
-fi
+case "${1:-}" in
+  --reason=*)
+    reason="${1#--reason=}"
+    shift
+    ;;
+  --reason)
+    reason="${2:-}"
+    shift
+    [[ $# -gt 0 ]] && shift
+    ;;
+esac
 
 if [[ -z "${reason//[[:space:]]/}" ]]; then
   usage
@@ -20,23 +26,38 @@ if [[ -z "${reason//[[:space:]]/}" ]]; then
   exit 2
 fi
 
-state_dir="${REX_TEAM_STATE_DIR:-$HOME/.local/state/rex-team}"
+state_dir="$HOME/.local/state/claude-optout"
 mkdir -p "$state_dir"
 chmod 700 "$state_dir"
 
-python3 -c '
+parent_cmd="$(ps -o command= -p "$PPID" 2>/dev/null || true)"
+tty_name="$(tty 2>/dev/null)" || tty_name=none
+
+json="$(python3 -c '
 import json, os, sys, time
-reason, cwd = sys.argv[1], sys.argv[2]
+reason, cwd, ppid, pcmd, tty, user = sys.argv[1:7]
 rec = {
     "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     "script": "claude-nosandbox",
     "reason": reason,
     "cwd": cwd,
     "pid": os.getpid(),
-    "details": {"args": sys.argv[3:]},
+    "ppid": int(ppid),
+    "parent_command": pcmd,
+    "tty": tty,
+    "user": user,
+    "rex_session": os.environ.get("REX_SESSION"),
+    "rex_block": os.environ.get("REX_BLOCK"),
+    "details": {"args": sys.argv[7:]},
 }
 print(json.dumps(rec))
-' "$reason" "$PWD" "$@" >> "$state_dir/sandbox-optout.log"
+' "$reason" "$PWD" "$PPID" "$parent_cmd" "$tty_name" "$(id -un)" "$@")"
 
-echo "WARNING: Claude Code sandbox OFF for this session (opt-out): $reason" >&2
+printf '%s\n' "$json" >> "$state_dir/sandbox-optout.log"
+if command -v logger >/dev/null 2>&1; then
+  logger -t claude-nosandbox -- "$json" || true
+fi
+
+safe_reason="$(printf '%s' "$reason" | LC_ALL=C tr -d '\000-\037\177')"
+echo "WARNING: Claude Code sandbox OFF for this session (opt-out): $safe_reason" >&2
 exec claude --settings '{"sandbox":{"enabled":false}}' "$@"

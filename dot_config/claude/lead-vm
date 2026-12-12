@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# The only way a lead session reaches the VM.
+# Usage: lead-vm [-w VM_DIR] -- CMD [ARGS...]
+# The VM is the sandbox; commands inside it are fine. lead-vm never uses root,
+# other machines, or push/pull. Args are passed as argv, never re-joined.
+set -euo pipefail
+
+die() { echo "lead-vm: $*" >&2; exit 2; }
+
+dir=/work
+if [[ "${1:-}" == "-w" ]]; then
+  [[ $# -ge 2 ]] || die "-w needs a directory"
+  dir="$2"
+  shift 2
+fi
+[[ "${1:-}" == "--" ]] || die "usage: lead-vm [-w VM_DIR] -- CMD [ARGS...]"
+shift
+[[ $# -ge 1 ]] || die "CMD required"
+[[ "$1" != -* ]] || die "CMD must not start with - (orb would read it as an option)"
+
+[[ "$dir" == /work || "$dir" == /work/* ]] || die "VM_DIR must be under /work"
+[[ "$dir" =~ ^[A-Za-z0-9._/@+=,-]+$ ]] || die "VM_DIR has disallowed characters"
+case "/$dir/" in */../*) die "VM_DIR must not contain .." ;; esac
+
+orb=""
+for c in "$HOME/.orbstack/bin/orb" /usr/local/bin/orb /opt/homebrew/bin/orb; do
+  if [[ -x "$c" ]]; then orb="$c"; break; fi
+done
+[[ -n "$orb" ]] || die "orb not found"
+
+exec "$orb" run -m agent-sandbox -u agent -w "$dir" "$@"
