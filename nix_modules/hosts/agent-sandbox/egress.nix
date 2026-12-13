@@ -8,6 +8,10 @@ let
     "radius.pi.dev"
     "radius.earendil.com"
     "api.anthropic.com"
+    # Claude Code startup check and login (user approved 2026-12-13).
+    "platform.claude.com"
+    "claude.ai"
+    "console.anthropic.com"
     "openrouter.ai"
     "registry.npmjs.org"
     "pypi.org"
