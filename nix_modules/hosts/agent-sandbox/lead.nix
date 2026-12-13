@@ -85,6 +85,10 @@ in
     fi
   '';
 
+  # VM lead rules, read-only. Link once, as lead:
+  #   mkdir -p ~/.claude && ln -sfn /etc/lead/CLAUDE.md ~/.claude/CLAUDE.md
+  environment.etc."lead/CLAUDE.md".source = ./lead-CLAUDE.md;
+
   # Managed Claude Code policy for every Claude in this VM (lead and agent
   # judges). Root-owned; neither user can change it. The VM is the sandbox;
   # this only keeps prompts on. (Claude's own bubblewrap sandbox in this

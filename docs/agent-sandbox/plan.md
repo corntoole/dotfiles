@@ -427,3 +427,18 @@ opened a Pi pane in session `rex-team` running as agent with the right model
 and thinking; `rex_claude.py --dry-run` gives a bash -lc pane, user settings
 only, allow rule on the run-dir `worker_result.py`. Test session and files
 removed.
+
+### 10.8 C4 part 1: VM lead setup and probes (2026-12-13)
+
+Setup: `/etc/lead/CLAUDE.md` (from `hosts/agent-sandbox/lead-CLAUDE.md`,
+root-owned), linked from `/home/lead/.claude/CLAUDE.md`. Main repos: `jj git
+export --ignore-working-copy` (git refs were stale). The user ran `lead-seed`
+for dotfiles, skills, atelier; the lead ran `lead-clone` with each sha256 and
+`jj new feat-sandboxing` (tips b744436b6cca, 46c1223817d9, 5d844c6c018d, same
+as the Mac). `~/.claude/skills/rex-team` links to `~/repos/skills/rex-team`.
+memo copy (E15): pending (user, through `orb run` stdin, not `/work`).
+
+Probes: `probes/vm-lead-probe.sh`, as lead 35/35, as agent 22/22. Two probe
+facts: the guest `orb`/`mac` (macctl) exits 0 when it cannot connect, so the
+probe checks its output; pure `nix eval` needs no store, so the probe uses
+`nix store info` (refused).
