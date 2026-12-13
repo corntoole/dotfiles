@@ -598,3 +598,31 @@ Open: the user restarts the VM lead (`lead-claude`) so that it uses
 `/opt/claude-code` and the new start folder (a new trust prompt for
 `/home/lead/session`); the user runs `bin/nix-switch` (Mac `lead-import` pin
 and filter); a C6 review by an Opus judge.
+
+### 10.15 Review C6 (Opus, effort high, as judge): PASS
+
+Report: `reviews/c6-opus-high.md`. Judge run as `judge` (uid 1002) through
+`rex_claude.py --judge` from `/etc/lead/skills`, on dotfiles 9566fdf6a687
+(diff from 7ff717d437f6) and skills 49dd74d2e775 (diff from ce5b17aa8e00),
+with plan 10.13, 10.14 and the C5 report. No blockers.
+
+C5 re-check: FIXED B1, M1, M3, m1, m2, m3, m4, m5, m6, m8, m9, m10.
+PARTLY FIXED M2 (new M1), M4 (new m1), m7 (weak probes, new m4).
+
+| Id | Finding | Lead check |
+|---|---|---|
+| M1 | The lead start folder `/home/lead/session` is lead-writable (`lead.nix:139`). Claude loads `CLAUDE.md`, `CLAUDE.local.md` and `.claude/skills` from it (and `~/CLAUDE.md`) with no deny: persistent injection with Edit/Write only. The `**/` denies are cwd-relative, so they plausibly do not cover `~/repos`. `~/.bash_login` is not denied, and `lead-claude` runs `bash -l` (`lead.nix:84`). | Real: the folder is 0700 lead:lead. There is no `~/.bash_profile`, so `bash -l` reads `~/.bash_login`. The deny list (`lead.nix:231-253`) has no `~/.bash_login` and no `CLAUDE.md` entry. I did not test whether `**/` is relative to the cwd. |
+| m1 | `prepare` closes the `_runs_dir_fd` fd and resolves `/work/.runs` by path again (`worker_result.py:56-61`): agent can swap in a symlink and make the run dir in a lead dir. | Real (code read). Integrity and DoS only. |
+| m2 | Judge PATH has judge-writable `~/.npm-global/bin` first (`lead.nix:205`). The pane runs `mkdir` and `python3` through PATH. Judge user settings and maybe `~/.bashrc` load. With no `WORKER_RESULT_PATH`, `publish` does not check the path. | PATH line is real. I did not check the judge home (lead cannot read it). |
+| m3 | Nix does not declare `/opt`, and `/opt` also holds `orbstack-guest`, which `/etc/profile` sources. | Now `/opt`, `/opt/claude-code` and `/opt/orbstack-guest` are root 0755. Add a tmpfiles rule and a probe of the full tree. |
+| m4 | The userns probe (`vm-lead-probe.sh:73`) also passes when `unshare` fails. The `/opt` probe checks one file only. | Real. |
+| m5 | Sensitive list: add top-level `SKILL.md`, `hooks/*`, `.vscode/*`, `.pre-commit-config.yaml`. | Not checked. |
+
+Plan 10.14 claims that the review does not support: "judge dotfiles do not
+run" (m2), the `**/` repo denies (M1, plausible), "empty start folder"
+(M1), "`.runs` through `_runs_dir_fd`" (m1), the `unshare -r` probe (m4).
+
+Next (C7, to agree with the user): make `/home/lead/session` root-owned
+(read-only for lead); deny `~/CLAUDE.md`, `~/CLAUDE.local.md`,
+`~/.bash_login`, `~/.bash_logout`; anchor the repo denies to `~/repos/**`;
+probe real Writes as lead; fix m1-m5.
