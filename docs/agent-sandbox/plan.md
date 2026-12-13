@@ -442,3 +442,19 @@ Probes: `probes/vm-lead-probe.sh`, as lead 35/35, as agent 22/22. Two probe
 facts: the guest `orb`/`mac` (macctl) exits 0 when it cannot connect, so the
 probe checks its output; pure `nix eval` needs no store, so the probe uses
 `nix store info` (refused).
+
+### 10.9 Review C4 (Opus, effort high, as agent in the VM): FAIL
+
+Report: `reviews/c4-opus-high.md`. The VM boundary holds (login server,
+sockets, per-uid egress, import crypto: "checked and OK").
+
+| Id | Finding | Lead check |
+|---|---|---|
+| B1 | Lead commits go live on the Mac at checkout: `lead-import`, `lead-seed`, nvim, claude launchers are `mkOutOfStoreSymlink` into the main dotfiles checkout. A lead commit can change the verifier itself. | Real (6b M4, now including the trust anchor). |
+| M1 | `vm_run` opens the `/work` log with plain `open`: agent swaps it for a symlink to `~/.ssh/lead_signing`, the lead reads its key. With the key, agent forges outbox files. | Real. |
+| M2 | Judges share uid 501 with workers: forged verdicts, and Pi workers can read agent's Claude OAuth token (github egress). | Real. |
+| M3 | Everything the lead runs is lead-writable; skill link to `~/repos/skills` runs applied worker patches as lead. 10.2(5) not built. | Real. |
+| M4 | `vm_workspace export` stages in `/` in vm-lead mode: fails. | Confirmed (line 438). |
+| M5 | The lead's egress is the agent's egress (vm_run, panes). npm is an exfil channel. | Real: document. |
+| M6 | Shared `/tmp`: agent could pre-create `/tmp/claude-1001`. | Partly: dirs are per uid, 0700; risk only if agent wins the race. |
+| m1-m9 | seed has all branches and stays in `/work`; `update-ref` failure path; `lead-export` accepts any dir; decoy `rex-team` session; rex autostart; OSC 52; shared group; `/proc` cmdline; plan limits. Probe gaps: host gateway, IPv6, listeners, `run0`/`machinectl`, real launch env. | To fix in C5. |
