@@ -522,3 +522,36 @@ Limits (review C4 M5, m6, m8, m9), kept on purpose:
 - Judge tool updates: `registry.npmjs.org` is not in `judgeHosts`. Add it
   for one `agent-install-tools` run only (user approval), then remove it (done
   this way once, 2026-12-13, option A).
+
+### 10.13 Review C5 (Opus, effort high, as judge): FAIL
+
+Report: `reviews/c5-opus-high.md`. Judge run as `judge` (uid 1002) through
+`rex_claude.py --judge` from `/etc/lead/skills`, on dotfiles 38555b39f7e8
+(diff from 859ff465ee75) and skills ce5b17aa8e00 (diff from 757a8e8a598f).
+The first judge run stopped at the user's usage limit with no result; the
+second run (new result path) finished.
+
+C4 re-check: FIXED M1 (as scoped), M4, m1, m2, m3, m4, m5 (skill), m7, m9.
+PARTLY FIXED B1 (out-of-store links stay; sensitive list has gaps), M2 (agent
+still logged in; `api.anthropic.com` in agentHosts), M3, M6 (judge has no
+TMPDIR), probe gaps. ACCEPTED LIMIT M5 (larger than written), m6, m8.
+
+| Id | Finding | Lead check |
+|---|---|---|
+| B1 | vm-lead `export` stages in `/work`, then `os.chmod(staging)` and `os.rename` by path (`vm_workspace.py:464,469`). agent swaps the staging dir for a symlink: lead chmods any lead path (home, `~/.claude`, credentials) to 0755. No lead injection needed. | Real (path calls on an agent-writable dir; the comment at 451-453 is wrong). |
+| M1 | Judge `publish` writes any path that judge can write (`worker_result.py:128-149`, `publish:*` prefix rule): judge `.bash_profile`, judge `CLAUDE.md`, other judge results (forged verdict). | Real (no path check in `publish`). |
+| M2 | Managed denies miss `~/.claude.json` (mcpServers), `~/.mcp.json`, git/jj config, `~/.npmrc`; `claude` binary and the skill link are lead-writable. | Partly checked: `claude` resolves to `~/.npm-global`. Rest plausible. |
+| M3 | Subuid user namespaces may bypass the per-uid nft chains (policy accept). | Precondition true: `/etc/subuid` has ranges for lead and judge; `newuidmap` is setuid. Bypass not tested. |
+| M4 | vm-lead `prepare` follows agent symlinks in `/work/.runs` (`copyfile`, `chmod` by path). | Real (`worker_result.py:66-89`). Integrity and DoS. |
+| m1-m10 | Sensitive list gaps (C-quoted paths, atelier skill copy, `.nvim.lua`); VM output to the Mac terminal unfiltered; judge TMPDIR; npm and Files API exfil; signer log lacks repo/seq/refs; `REX_AUTOSTART` not in extraInit; weak probes; old allowed_signers line; judge `--strict-mcp-config`; plan says pipe, code reads a hardened log. | To fix in C6. |
+
+Plan claims that the review does not support: "each Bash command needs
+approval" (auto mode; M2), "judges cannot write results the lead trusts"
+(M1), "root-owned skill" (link and binary are lead-writable), C5e export
+staging safe (B1), vm_run pipe (m10).
+
+Lead fact (2026-12-13): `/home/lead/.claude` is 0755 (`/home/lead` is 0700,
+so agent cannot reach it). No `export` ran in this session. Set it to 0700
+in C6 and find the cause.
+
+Until B1 is fixed: do not run `vm_workspace.py export` in vm-lead mode.
