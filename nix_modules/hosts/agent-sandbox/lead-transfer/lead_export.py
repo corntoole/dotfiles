@@ -5,14 +5,18 @@ Runs as user `lead` in agent-sandbox (plan section 10, slice C2).
 
     lead-export REPO_NAME REPO_DIR BOOKMARK...
 
-Output, in OUTBOX (default /work/.lead-outbox), for sequence number N:
+REPO_DIR must be below ~/repos (the lead's own clones), never /work.
+
+Output, in OUTBOX (default ~/.lead-outbox, 0700), for sequence number N:
     REPO_NAME-N.bundle              git bundle of refs/heads/BOOKMARK...
     REPO_NAME-N.manifest.json       repo, seq, refs -> commit ids, bundle sha256
-    REPO_NAME-N.manifest.json.sig   ssh-keygen -Y sign, namespace lead-bundle
+    REPO_NAME-N.manifest.json.sig   signature, namespace lead-bundle
 
-The outbox is on the shared /work mount, which `agent` can also write. So
-every file is created through a directory fd with O_EXCL | O_NOFOLLOW, and the
-Mac side (lead-import) trusts nothing that the signature does not cover.
+The signature comes from the lead signer service (lead-ssh-keygen, plan 10.10
+C5b); the lead uid never holds the key. The Mac side (lead-import) reads the
+outbox with `orb run -u lead cat` and trusts nothing that the signature does
+not cover. Files are still created through a directory fd with
+O_EXCL | O_NOFOLLOW.
 Each export is logged to journald (logger -t lead-export; journald adds the
 real _UID).
 """
@@ -34,9 +38,11 @@ NAMESPACE = "lead-bundle"
 REPO_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 BOOKMARK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
-DEFAULT_OUTBOX = "/work/.lead-outbox"
-DEFAULT_KEY = "~/.ssh/lead_signing"
+DEFAULT_OUTBOX = "~/.lead-outbox"
+DEFAULT_KEY = "/var/lib/lead-signer/key.pub"
+DEFAULT_SSH_KEYGEN = "lead-ssh-keygen"
 DEFAULT_STATE = "~/.local/state/lead-export"
+DEFAULT_REPOS_ROOT = "~/repos"
 
 
 class ExportError(Exception):
@@ -86,7 +92,7 @@ def open_outbox(outbox: Path) -> int:
     parent = os.open(str(outbox.parent), os.O_RDONLY | os.O_DIRECTORY)
     try:
         try:
-            os.mkdir(outbox.name, mode=0o755, dir_fd=parent)
+            os.mkdir(outbox.name, mode=0o700, dir_fd=parent)
         except FileExistsError:
             pass
         return os.open(outbox.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
@@ -105,15 +111,25 @@ def write_new(dir_fd: int, name: str, data: bytes) -> None:
         os.close(fd)
 
 
+def check_repo_dir(repo_dir: Path, repos_root: Path) -> Path:
+    real = repo_dir.resolve(strict=True)
+    root = repos_root.resolve(strict=True)
+    if real == root or root not in real.parents:
+        raise ExportError(f"{repo_dir} is not below {repos_root}")
+    return real
+
+
 def export(repo: str, repo_dir: Path, bookmarks: list[str], *, outbox: Path, key: Path,
-           state_dir: Path, now: _dt.datetime | None = None) -> dict:
+           state_dir: Path, repos_root: Path, ssh_keygen: str = DEFAULT_SSH_KEYGEN,
+           now: _dt.datetime | None = None) -> dict:
     if not REPO_NAME_RE.match(repo):
         raise ExportError(f"bad repo name: {repo!r}")
     if not bookmarks:
         raise ExportError("give at least one bookmark")
     bookmarks = [check_bookmark(b) for b in bookmarks]
     if not key.is_file():
-        raise ExportError(f"signing key missing: {key} (run lead-keygen)")
+        raise ExportError(f"signing key missing: {key}")
+    repo_dir = check_repo_dir(repo_dir, repos_root)
 
     git_dir = git_dir_of(repo_dir)
     refs: dict[str, str] = {}
@@ -146,7 +162,7 @@ def export(repo: str, repo_dir: Path, bookmarks: list[str], *, outbox: Path, key
         mpath = tdp / "m.json"
         mbytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
         mpath.write_bytes(mbytes)
-        run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", NAMESPACE, str(mpath)])
+        run([ssh_keygen, "-q", "-Y", "sign", "-f", str(key), "-n", NAMESPACE, str(mpath)])
         sig = (tdp / "m.json.sig").read_bytes()
 
         dfd = open_outbox(outbox)
@@ -172,13 +188,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("repo_dir", type=Path)
     ap.add_argument("bookmarks", nargs="+")
     ap.add_argument("--outbox", type=Path, default=Path(DEFAULT_OUTBOX))
-    ap.add_argument("--key", type=Path, default=Path(DEFAULT_KEY).expanduser())
+
+    ap.add_argument("--key", type=Path, default=Path(DEFAULT_KEY))
     ap.add_argument("--state-dir", type=Path, default=Path(DEFAULT_STATE).expanduser())
     a = ap.parse_args(argv)
     try:
-        m = export(a.repo, a.repo_dir.resolve(), a.bookmarks, outbox=a.outbox, key=a.key,
-                   state_dir=a.state_dir)
-    except (ExportError, subprocess.CalledProcessError) as e:
+        m = export(a.repo, a.repo_dir, a.bookmarks, outbox=a.outbox.expanduser(), key=a.key,
+                   state_dir=a.state_dir, repos_root=Path(DEFAULT_REPOS_ROOT).expanduser())
+    except (ExportError, OSError, subprocess.CalledProcessError) as e:
         detail = getattr(e, "stderr", b"") or b""
         if isinstance(detail, bytes):
             detail = detail.decode(errors="replace")

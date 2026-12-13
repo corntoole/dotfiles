@@ -74,14 +74,15 @@ class Fixture:
         sh(*args, cwd=self.lead)
         return sh("git", "rev-parse", "HEAD", cwd=self.lead).strip()
 
-    def export(self, repo="dotfiles", bookmarks=("feat",), key=None):
-        return lead_export.export(repo, self.lead, list(bookmarks), outbox=self.outbox,
-                                  key=key or self.key, state_dir=self.export_state)
+    def export(self, repo="dotfiles", bookmarks=("feat",), key=None, repo_dir=None):
+        return lead_export.export(repo, repo_dir or self.lead, list(bookmarks), outbox=self.outbox,
+                                  key=key or self.key, state_dir=self.export_state,
+                                  repos_root=self.root, ssh_keygen="ssh-keygen")
 
     def do_import(self, name, dry_run=False, repos=None):
         return lead_import.import_bundle(
             name, repos=repos or {"dotfiles": self.main, "skills": self.main},
-            share_root=self.share, outbox_rel=".lead-outbox", allowed=self.allowed,
+            source=lead_import.DirSource(self.share, ".lead-outbox"), allowed=self.allowed,
             state_dir=self.import_state, dry_run=dry_run)
 
     def remote_ref(self, b="feat"):
@@ -257,6 +258,41 @@ class LeadTransferTest(unittest.TestCase):
         with self.assertRaises(lead_export.ExportError):
             self.f.export(bookmarks=("../x",))
 
+    def test_export_refuses_repo_outside_root(self):
+        self.f.commit("one\n")
+        outside = Path(tempfile.mkdtemp())
+        try:
+            with self.assertRaises(lead_export.ExportError):
+                lead_export.export("dotfiles", self.f.lead, ["feat"], outbox=self.f.outbox,
+                                   key=self.f.key, state_dir=self.f.export_state,
+                                   repos_root=outside, ssh_keygen="ssh-keygen")
+        finally:
+            shutil.rmtree(outside)
+
+    def test_sensitive_paths_reported(self):
+        (self.f.lead / "dot_config").mkdir()
+        (self.f.lead / "dot_config/x.lua").write_text("x\n")
+        sh("git", "add", "dot_config/x.lua", cwd=self.f.lead)
+        sh("git", "commit", "-q", "-m", "lua", cwd=self.f.lead)
+        self.f.export()
+        rec = self.f.do_import("dotfiles-1")
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual(rec["sensitive"], ["dot_config/x.lua"])
+
+    def test_ref_update_is_all_or_nothing(self):
+        self.f.commit("one\n")
+        sh("git", "branch", "aaa", cwd=self.f.lead)
+        # refs/remotes/lead/feat/x blocks creating refs/remotes/lead/feat.
+        base = sh("git", "rev-parse", "main", cwd=self.f.main).strip()
+        sh("git", "update-ref", "refs/remotes/lead/feat/x", base, cwd=self.f.main)
+        self.f.export(bookmarks=("aaa", "feat"))
+        rec = self.f.do_import("dotfiles-1")
+        self.assertEqual(rec["result"], "refused", rec)
+        self.assertIn("no ref moved", rec["reason"])
+        self.assertIsNone(self.f.remote_ref("aaa"))
+        self.assertEqual(self.f.incoming_refs(), "")
+        self.assertFalse((self.f.import_state / "state.json").exists())
+
     def test_sequence_increments(self):
         self.f.commit("one\n")
         self.assertEqual(self.f.export()["seq"], 1)
@@ -274,41 +310,156 @@ class SeedCloneTest(unittest.TestCase):
         self.td = tempfile.TemporaryDirectory()
         self.f = Fixture(Path(self.td.name))
         sh("git", "branch", "feat-x", cwd=self.f.main)
+        sh("git", "branch", "private", cwd=self.f.main)
         lead_seed.REPOS = {"dotfiles": self.f.main}
-        lead_seed.SHARE_ROOT = self.f.share
         lead_seed.STATE_DIR = self.f.import_state
+        self.n = 0
 
     def tearDown(self):
         self.td.cleanup()
 
-    def seed(self):
+    def seed(self, *branches, fetch=False):
         import contextlib
         import io
+        self.n += 1
+        out = self.f.root / f"seed{self.n}.bundle"
         buf = io.StringIO()
+        args = ["--out", str(out)] + (["--fetch"] if fetch else []) + ["dotfiles", *branches]
         with contextlib.redirect_stdout(buf):
-            self.assertEqual(self.lead_seed.main(["dotfiles"]), 0)
-        return json.loads(buf.getvalue().splitlines()[0])
+            self.assertEqual(self.lead_seed.main(args), 0)
+        return out, json.loads(buf.getvalue().splitlines()[0])["sha256"]
 
-    def test_seed_then_clone(self):
-        s = self.seed()
+    def clone(self, bundle, sha, *extra):
+        return self.lead_clone.main(["--bundle", str(bundle), *extra, "dotfiles", sha,
+                                     "--into", str(self.f.root / "repos/dotfiles")])
+
+    def test_seed_named_branches_only(self):
+        b, sha = self.seed("main", "feat-x")
+        self.assertEqual(self.clone(b, sha), 0)
         into = self.f.root / "repos/dotfiles"
-        rc = self.lead_clone.main([s["name"], s["sha256"], "--inbox", str(self.f.share / ".lead-inbox"),
-                                   "--into", str(into)])
-        self.assertEqual(rc, 0)
         branches = sh("git", "branch", "--format=%(refname:short)", cwd=into).split()
-        self.assertEqual(sorted(branches), ["feat-x", "main"])
+        self.assertEqual(sorted(branches), ["feat-x", "main"])  # not "private"
         self.assertTrue((into / ".jj").is_dir())
         self.assertEqual(self.f.log_lines()[-1]["event"], "seed")
 
+    def test_seed_unknown_branch(self):
+        with self.assertRaises(SystemExit):
+            self.seed("nope")
+
     def test_clone_refuses_wrong_sha(self):
-        s = self.seed()
-        p = self.f.share / ".lead-inbox" / f"{s['name']}.bundle"
-        p.write_bytes(p.read_bytes() + b"x")
+        b, sha = self.seed("main")
+        b.write_bytes(b.read_bytes() + b"x")
+        self.assertEqual(self.clone(b, sha), 1)
+        self.assertFalse((self.f.root / "repos/dotfiles").exists())
+
+    def test_clone_stdin_and_fetch(self):
+        import io
+        b, sha = self.seed("main")
         into = self.f.root / "repos/dotfiles"
-        rc = self.lead_clone.main([s["name"], s["sha256"], "--inbox", str(self.f.share / ".lead-inbox"),
-                                   "--into", str(into)])
-        self.assertEqual(rc, 1)
-        self.assertFalse(into.exists())
+        rc = self.lead_clone.main(["--stdin", "dotfiles", sha, "--into", str(into)],
+                                  stdin=io.BytesIO(b.read_bytes()))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.clone(b, sha), 1)  # exists: refused without --fetch
+        b2, sha2 = self.seed("feat-x", fetch=True)
+        self.assertEqual(self.clone(b2, sha2, "--fetch"), 0)
+        refs = sh("git", "for-each-ref", "--format=%(refname)", "refs/remotes/mac/", cwd=into).split()
+        self.assertEqual(refs, ["refs/remotes/mac/feat-x"])
+
+
+class ClientArgsTest(unittest.TestCase):
+    def test_is_sign(self):
+        import lead_ssh_keygen as c
+        self.assertTrue(c.is_sign(["-q", "-Y", "sign", "-n", "git"]))
+        self.assertTrue(c.is_sign(["-Y", "sign", "-f", "k", "-n", "git"]))
+        self.assertFalse(c.is_sign(["-Y", "verify", "-n", "git"]))
+        self.assertFalse(c.is_sign(["-Y"]))
+
+
+class SignerTest(unittest.TestCase):
+    def setUp(self):
+        import lead_signer
+        import lead_ssh_keygen
+        self.signer, self.client = lead_signer, lead_ssh_keygen
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.key = self.root / "key"
+        pub = keygen(self.key)
+        self.allowed = self.root / "allowed"
+        self.allowed.write_text(f'lead@agent-sandbox namespaces="git,lead-bundle" {pub}\n')
+        self.sock = str(self.root / "s.sock")
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def serve_once(self, uid):
+        import socket
+        import threading
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(self.sock)
+        srv.listen(1)
+
+        def run():
+            conn, _ = srv.accept()
+            with conn:
+                conn.settimeout(10)
+                reply, self.rec = self.signer.handle(conn, uid, 1, key=str(self.key))
+                self.signer.finish(conn, reply)
+            srv.close()
+        t = threading.Thread(target=run)
+        t.start()
+        return t
+
+    def verify(self, data: bytes, sig: bytes, ns: str) -> bool:
+        sp = self.root / "x.sig"
+        sp.write_bytes(sig)
+        r = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(self.allowed), "-I",
+                            "lead@agent-sandbox", "-n", ns, "-s", str(sp)], input=data, capture_output=True)
+        return r.returncode == 0
+
+    def test_sign_and_verify(self):
+        t = self.serve_once(1001)
+        sig = self.client.sign("lead-bundle", b"manifest\n", self.sock)
+        t.join()
+        self.assertTrue(self.verify(b"manifest\n", sig, "lead-bundle"))
+        self.assertEqual(self.rec["result"], "signed")
+        self.assertEqual(len(self.rec["sha256"]), 64)
+
+    def test_git_commit_logged(self):
+        t = self.serve_once(1001)
+        self.client.sign("git", b"tree abc\nauthor x\n\nsubject line\nbody\n", self.sock)
+        t.join()
+        self.assertEqual(self.rec["tree"], "abc")
+        self.assertEqual(self.rec["subject"], "subject line")
+
+    def test_wrong_uid_refused(self):
+        t = self.serve_once(501)
+        with self.assertRaises(RuntimeError):
+            self.client.sign("git", b"x", self.sock)
+        t.join()
+        self.assertIn("not allowed", self.rec["reason"])
+
+    def test_other_namespace_refused(self):
+        t = self.serve_once(1001)
+        with self.assertRaises(RuntimeError):
+            self.client.sign("file", b"x", self.sock)
+        t.join()
+        self.assertEqual(self.rec["result"], "refused")
+
+    def test_client_writes_sig_file(self):
+        f = self.root / "m.json"
+        f.write_bytes(b"{}\n")
+        t = self.serve_once(1001)
+        old = self.client.SOCK
+        self.client.SOCK = self.sock
+        try:
+            import importlib  # noqa: F401
+            # lead-export puts -q first.
+            rc = self.client.main(["-q", "-Y", "sign", "-f", "/x.pub", "-n", "lead-bundle", str(f)])
+        finally:
+            self.client.SOCK = old
+        t.join()
+        self.assertEqual(rc, 0)
+        self.assertTrue(self.verify(b"{}\n", (self.root / "m.json.sig").read_bytes(), "lead-bundle"))
 
 
 if __name__ == "__main__":

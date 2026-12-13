@@ -4,11 +4,11 @@
     lead-import [--dry-run] NAME          NAME is REPO-SEQ, e.g. dotfiles-3
 
 Reads NAME.bundle, NAME.manifest.json and NAME.manifest.json.sig from the
-outbox (default ~/agent-work/vm/.lead-outbox, which VM workers can write).
-Nothing there is trusted until checked:
+lead's outbox in the VM, /home/lead/.lead-outbox (0700, not on /work), with
+`orb run -m agent-sandbox -u lead cat`. Workers cannot write there, but a
+steered lead can, so nothing there is trusted until checked:
 
-1. Copy the three files into a private temp dir (O_NOFOLLOW on every path
-   part below ~/agent-work/vm, regular files only, size limits).
+1. Copy the three files into a private temp dir (size limits, timeout).
 2. ssh-keygen -Y verify the manifest: allowed signers file, identity
    lead@agent-sandbox, namespace lead-bundle.
 3. The manifest repo maps to a fixed main repo (REPOS below, not from the
@@ -18,8 +18,12 @@ Nothing there is trusted until checked:
    refs/lead-incoming/*, with fsck. Tips must equal the manifest ids.
 5. Every new commit (not reachable from any other ref) must have a good
    SSH signature from the same allowed signers file (%G? == G).
-6. Then move the refs to refs/remotes/lead/* (jj shows NAME@lead). On any
-   failure, delete refs/lead-incoming/* and refuse.
+6. Then move the refs to refs/remotes/lead/* in one atomic transaction
+   (jj shows NAME@lead). On any failure, delete refs/lead-incoming/* and
+   refuse.
+7. Print the touched paths that match SENSITIVE (config that Mac processes
+   run or trust). Review lead commits only in a separate jj workspace that no
+   home-manager link points to, never in the main checkout.
 
 Every run (accepted or refused) appends one JSON line to
 ~/.local/state/lead-import/import.log and sends it to `logger -t lead-import`.
@@ -29,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import fnmatch
 import hashlib
 import json
 import os
@@ -38,6 +43,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 HOME = Path.home()
@@ -46,8 +52,11 @@ REPOS = {
     "skills": HOME / "Projects/personal/corntoole/skills",
     "atelier": HOME / "Projects/personal/corntoole/atelier",
 }
-SHARE_ROOT = HOME / "agent-work/vm"
-OUTBOX_REL = ".lead-outbox"
+VM_MACHINE = "agent-sandbox"
+VM_OUTBOX = "/home/lead/.lead-outbox"
+VM_CAT = "/run/current-system/sw/bin/cat"
+ORB_CANDIDATES = ("/usr/local/bin/orb", "/opt/homebrew/bin/orb", str(HOME / ".orbstack/bin/orb"))
+FETCH_TIMEOUT = 600
 ALLOWED_SIGNERS = HOME / ".config/lead-import/allowed_signers"
 STATE_DIR = HOME / ".local/state/lead-import"
 IDENTITY = "lead@agent-sandbox"
@@ -58,6 +67,14 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 LIMITS = {"manifest": 64 * 1024, "sig": 16 * 1024, "bundle": 1024 * 1024 * 1024}
 SSH_KEYGEN = "/usr/bin/ssh-keygen"
 LOGGER = "/usr/bin/logger"
+# Paths that a Mac process runs or trusts. A match is a warning, not a refusal.
+SENSITIVE = (
+    "dot_config/*", "nix_modules/*", "*.nix", "flake.lock", "bin/*", "*/lead-transfer/*",
+    ".claude/*", "*/.claude/*", "CLAUDE.md", "*/CLAUDE.md", "AGENTS.md", "*/AGENTS.md",
+    ".mcp.json", ".envrc", "*/.envrc", "mise.toml", ".mise.toml", "*/mise.toml", ".nvim.lua",
+    ".gitmodules", ".gitattributes", "*/.gitattributes", "rex-team/*", "*/SKILL.md",
+    "*.sh", "*/hooks/*", ".github/*",
+)
 
 
 class Refused(Exception):
@@ -92,6 +109,62 @@ def open_dir_nofollow(root: Path, rel: str) -> int:
     except BaseException:
         os.close(fd)
         raise
+
+
+class OrbSource:
+    """The outbox in the VM lead's home, read with `orb run -u lead cat`."""
+
+    def __init__(self, orb: str | None = None, machine: str = VM_MACHINE, outbox: str = VM_OUTBOX):
+        self.orb = orb or shutil.which("orb") or next((c for c in ORB_CANDIDATES if os.path.exists(c)), None)
+        self.machine, self.outbox = machine, outbox
+
+    def label(self) -> str:
+        return f"orb:{self.machine}:{self.outbox}"
+
+    def fetch(self, name: str, dest: Path, limit: int) -> None:
+        if not self.orb:
+            raise Refused("orb not found")
+        argv = [self.orb, "run", "-m", self.machine, "-u", "lead", VM_CAT, "--", f"{self.outbox}/{name}"]
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        timer = threading.Timer(FETCH_TIMEOUT, p.kill)
+        timer.start()
+        try:
+            copied = 0
+            with open(dest, "xb") as out:
+                while chunk := p.stdout.read(1 << 20):
+                    copied += len(chunk)
+                    if copied > limit:
+                        p.kill()
+                        raise Refused(f"{name} larger than {limit}")
+                    out.write(chunk)
+            err = p.stderr.read(4096).decode(errors="replace").strip()
+            if p.wait() != 0:
+                raise Refused(f"cannot read {name} in the VM: {err[:200]}")
+        finally:
+            timer.cancel()
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+
+
+class DirSource:
+    """A local directory (tests). O_NOFOLLOW on every part below ROOT."""
+
+    def __init__(self, root: Path, rel: str):
+        self.root, self.rel = root, rel
+
+    def label(self) -> str:
+        return f"dir:{self.root}/{self.rel}"
+
+    def fetch(self, name: str, dest: Path, limit: int) -> None:
+        try:
+            dfd = open_dir_nofollow(self.root, self.rel)
+        except OSError as e:
+            raise Refused(f"cannot open outbox: {e.strerror}")
+        try:
+            copy_in(dfd, name, dest, limit)
+        finally:
+            os.close(dfd)
 
 
 def copy_in(dir_fd: int, name: str, dest: Path, limit: int) -> None:
@@ -182,10 +255,31 @@ def check_manifest(m: object, name: str, repo_name: str, seq: int) -> dict:
     return refs
 
 
-def import_bundle(name: str, *, repos: dict, share_root: Path, outbox_rel: str, allowed: Path,
+def sensitive_paths(repo_path: Path, commits: list[str], allowed: Path) -> tuple[int, list[str]]:
+    if not commits:
+        return 0, []
+    out = git(repo_path, "show", "--no-renames", "--name-only", "--format=", "-m", *commits,
+              allowed=allowed).stdout
+    paths = sorted({p for p in out.splitlines() if p})
+    hits = [p for p in paths if any(fnmatch.fnmatchcase(p, pat) for pat in SENSITIVE)]
+    return len(paths), hits
+
+
+def move_refs(repo_path: Path, refs: dict, allowed: Path) -> None:
+    lines = ["start"]
+    for ref, sha in refs.items():
+        lines.append(f"update refs/remotes/lead/{ref[len('refs/heads/'):]} {sha}")
+    lines += ["prepare", "commit"]
+    argv = ["git", "-C", str(repo_path), "-c", "core.hooksPath=/dev/null", "update-ref", "--stdin"]
+    r = subprocess.run(argv, input="\n".join(lines) + "\n", capture_output=True, text=True, env=git_env())
+    if r.returncode != 0:
+        raise Refused(f"ref update failed, no ref moved: {r.stderr.strip()[:300]}")
+
+
+def import_bundle(name: str, *, repos: dict, source, allowed: Path,
                   state_dir: Path, dry_run: bool = False) -> dict:
     record: dict = {"time": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "name": name, "result": "refused"}
+                    "name": name, "result": "refused", "source": source.label()}
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     repo_path = None
     incoming: list[str] = []
@@ -204,17 +298,10 @@ def import_bundle(name: str, *, repos: dict, share_root: Path, outbox_rel: str, 
         with tempfile.TemporaryDirectory(prefix="lead-import-") as td:
             tdp = Path(td)
             os.chmod(tdp, 0o700)
-            try:
-                dfd = open_dir_nofollow(share_root, outbox_rel)
-            except OSError as e:
-                raise Refused(f"cannot open outbox: {e.strerror}")
-            try:
-                mpath, spath, bpath = tdp / "m.json", tdp / "m.json.sig", tdp / "b.bundle"
-                copy_in(dfd, f"{name}.manifest.json", mpath, LIMITS["manifest"])
-                copy_in(dfd, f"{name}.manifest.json.sig", spath, LIMITS["sig"])
-                copy_in(dfd, f"{name}.bundle", bpath, LIMITS["bundle"])
-            finally:
-                os.close(dfd)
+            mpath, spath, bpath = tdp / "m.json", tdp / "m.json.sig", tdp / "b.bundle"
+            source.fetch(f"{name}.manifest.json", mpath, LIMITS["manifest"])
+            source.fetch(f"{name}.manifest.json.sig", spath, LIMITS["sig"])
+            source.fetch(f"{name}.bundle", bpath, LIMITS["bundle"])
 
             record["key"] = verify_manifest(mpath, spath, allowed)
             try:
@@ -261,13 +348,12 @@ def import_bundle(name: str, *, repos: dict, share_root: Path, outbox_rel: str, 
                     bad.append(f"{c[:12]}={st or '?'}")
             if bad:
                 raise Refused("commits without a good lead signature: " + ", ".join(bad[:10]))
+            record["paths"], record["sensitive"] = sensitive_paths(repo_path, new, allowed)
 
             if dry_run:
                 record["result"] = "dry-run ok"
             else:
-                for ref, sha in refs.items():
-                    git(repo_path, "update-ref", f"refs/remotes/lead/{ref[len('refs/heads/'):]}", sha,
-                        allowed=allowed)
+                move_refs(repo_path, refs, allowed)
                 state = load_state(state_dir)
                 state[repo_name] = seq
                 save_state(state_dir, state)
@@ -290,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     if shutil.which("git") is None:
         print("lead-import: git not found", file=sys.stderr)
         return 2
-    rec = import_bundle(a.name, repos=REPOS, share_root=SHARE_ROOT, outbox_rel=OUTBOX_REL,
+    rec = import_bundle(a.name, repos=REPOS, source=OrbSource(),
                         allowed=ALLOWED_SIGNERS, state_dir=STATE_DIR, dry_run=a.dry_run)
     if rec["result"] == "refused":
         print(f"lead-import: REFUSED {a.name}: {rec.get('reason')}", file=sys.stderr)
@@ -298,6 +384,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"lead-import: {rec['result']} {a.name} key={rec.get('key')} new_commits={rec.get('new_commits')}")
     for ref, sha in rec.get("refs", {}).items():
         print(f"  {ref[len('refs/heads/'):]}@lead = {sha[:12]}")
+    hits = rec.get("sensitive") or []
+    print(f"  {rec.get('paths', 0)} paths changed, {len(hits)} sensitive")
+    for p in hits[:50]:
+        print(f"  SENSITIVE {p}")
+    if hits:
+        print("  Review in a separate jj workspace (jj workspace add --no-colocate), not in the main checkout.")
     return 0
 
 

@@ -1,6 +1,8 @@
 # Agent CLIs inside the VM. One-time setup by the user, for each user:
 #   orb -m agent-sandbox -u agent   # then: agent-install-tools, pi, claude login
 #   orb -m agent-sandbox -u lead    # then: agent-install-tools, claude login
+#   orb -m agent-sandbox -u judge   # then: agent-install-tools, claude login
+# agent has no Claude login since C5 (review C4 M2).
 # Credentials stay in /home/agent; nothing secret lives in this config.
 { pkgs, ... }:
 
@@ -20,8 +22,9 @@ let
       case "$(id -u)" in
         501) : "''${NPM_CONFIG_PREFIX:=/home/agent/.npm-global}" ;;
         1001) : "''${NPM_CONFIG_PREFIX:=/home/lead/.npm-global}" ;;
+        1002) : "''${NPM_CONFIG_PREFIX:=/home/judge/.npm-global}" ;;
         *)
-          echo "agent-install-tools: run as agent (uid 501) or lead (uid 1001), not uid $(id -u)" >&2
+          echo "agent-install-tools: run as agent (501), lead (1001) or judge (1002), not uid $(id -u)" >&2
           exit 1
           ;;
       esac

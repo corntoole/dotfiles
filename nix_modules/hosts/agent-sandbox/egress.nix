@@ -1,17 +1,17 @@
 # Egress allowlists. Each uid may only reach its own local squid port (SNI
 # peek-and-splice); squid forwards only to that port's hosts. All other egress
-# from these uids is dropped.
+# from these uids is dropped. A uid that is not in `roles` has no rule here:
+# give every new login user a role.
 #   agent (uid 501)  -> 127.0.0.1:3128 -> agentHosts
 #   lead  (uid 1001) -> 127.0.0.1:3129 -> leadHosts
+#   judge (uid 1002) -> 127.0.0.1:3130 -> judgeHosts
 let
   agentHosts = [
     "radius.pi.dev"
     "radius.earendil.com"
     "api.anthropic.com"
-    # Claude Code startup check and login (user approved 2026-12-13).
-    "platform.claude.com"
-    "claude.ai"
-    "console.anthropic.com"
+    # No Claude login hosts: agent has no Claude login since C5 (judges run
+    # as `judge`, review C4 M2).
     "openrouter.ai"
     "registry.npmjs.org"
     "pypi.org"
@@ -29,16 +29,26 @@ let
     "console.anthropic.com"
     "registry.npmjs.org"
   ];
-  agentUid = 501;
-  leadUid = 1001;
-  agentPort = 3128;
-  leadPort = 3129;
+  # Claude Code API and login only (review judges, C5).
+  judgeHosts = [
+    "api.anthropic.com"
+    "claude.ai"
+    "platform.claude.com"
+    "console.anthropic.com"
+  ];
+  roles = [
+    { name = "agent"; uid = 501; port = 3128; hosts = agentHosts; }
+    { name = "lead"; uid = 1001; port = 3129; hosts = leadHosts; }
+    { name = "judge"; uid = 1002; port = 3130; hosts = judgeHosts; }
+  ];
 in
 { config, lib, pkgs, ... }:
 
 let
   sslDir = "/var/lib/squid-ssl";
-  allHosts = lib.unique (agentHosts ++ leadHosts);
+  allHosts = lib.unique (lib.concatMap (r: r.hosts) roles);
+  ports = map (r: r.port) roles;
+  forRoles = f: lib.concatMapStrings f roles;
   indexed = lib.imap0 (i: h: { inherit i h; }) allHosts;
   # Per host: splice only if SNI was really sent (--client-requested) AND equals
   # the CONNECT host.
@@ -62,14 +72,14 @@ let
   '';
 
   squidConf = ''
-    http_port 127.0.0.1:${toString agentPort} ssl-bump generate-host-certificates=off tls-cert=${sslDir}/cert.pem tls-key=${sslDir}/key.pem
-    http_port 127.0.0.1:${toString leadPort} ssl-bump generate-host-certificates=off tls-cert=${sslDir}/cert.pem tls-key=${sslDir}/key.pem
-
+    ${forRoles (r: ''
+    http_port 127.0.0.1:${toString r.port} ssl-bump generate-host-certificates=off tls-cert=${sslDir}/cert.pem tls-key=${sslDir}/key.pem
+    '')}
     acl agent_local src 127.0.0.1/32 ::1/128
-    acl agent_port localport ${toString agentPort}
-    acl lead_port localport ${toString leadPort}
-    acl agent_dst dstdomain -n ${lib.concatStringsSep " " agentHosts}
-    acl lead_dst dstdomain -n ${lib.concatStringsSep " " leadHosts}
+    ${forRoles (r: ''
+    acl ${r.name}_port localport ${toString r.port}
+    acl ${r.name}_dst dstdomain -n ${lib.concatStringsSep " " r.hosts}
+    '')}
     acl ip_literal dstdom_regex -n ^[0-9.]+$ ^\[?[0-9a-fA-F:]*:[0-9a-fA-F:.]*\]?$
     acl SSL_ports port 443
     acl HTTP_ports port 80 443
@@ -85,17 +95,19 @@ let
     http_access deny manager
     http_access deny !agent_local
     http_access deny ip_literal
-    http_access allow CONNECT SSL_ports agent_port agent_dst
-    http_access allow CONNECT SSL_ports lead_port lead_dst
+    ${forRoles (r: ''
+    http_access allow CONNECT SSL_ports ${r.name}_port ${r.name}_dst
+    '')}
     http_access deny CONNECT
-    http_access allow HTTP_ports agent_port agent_dst
-    http_access allow HTTP_ports lead_port lead_dst
+    ${forRoles (r: ''
+    http_access allow HTTP_ports ${r.name}_port ${r.name}_dst
+    '')}
     http_access deny all
 
     cache deny all
 
     cache_log       stdio:/var/log/squid/cache.log
-    # Audit: %lp is the squid port, so 3128 = agent and 3129 = lead.
+    # Audit: %lp is the squid port: 3128 agent, 3129 lead, 3130 judge.
     logformat audit %ts.%03tu lp=%lp %>a %Ss/%03>Hs %rm %ru sni=%ssl::>sni
     access_log      stdio:/var/log/squid/access.log audit
     pid_filename    /run/squid.pid
@@ -167,30 +179,28 @@ in
     family = "inet";
     content = let
       # One uid: only its own squid port on lo (rate-limited), other lo
-      # traffic except the other squid port, replies; drop the rest.
-      chainFor = uid: own: other: ''
-        meta skuid ${toString uid} oif "lo" tcp dport ${toString other} counter drop
-        meta skuid ${toString uid} oif "lo" tcp dport ${toString own} ct state new add @proxy_conns_${toString uid} { meta skuid ct count over 256 } counter drop
-        meta skuid ${toString uid} oif "lo" accept
-        meta skuid ${toString uid} ct state established,related accept
-        meta skuid ${toString uid} counter drop
+      # traffic except the other squid ports, replies; drop the rest.
+      chainFor = r: let
+        uid = toString r.uid;
+        others = lib.concatMapStringsSep ", " toString (lib.remove r.port ports);
+      in ''
+        meta skuid ${uid} oif "lo" tcp dport { ${others} } counter drop
+        meta skuid ${uid} oif "lo" tcp dport ${toString r.port} ct state new add @proxy_conns_${uid} { meta skuid ct count over 256 } counter drop
+        meta skuid ${uid} oif "lo" accept
+        meta skuid ${uid} ct state established,related accept
+        meta skuid ${uid} counter drop
       '';
     in ''
-      set proxy_conns_${toString agentUid} {
+      ${forRoles (r: ''
+      set proxy_conns_${toString r.uid} {
         type uid
         flags dynamic
         size 16
       }
-      set proxy_conns_${toString leadUid} {
-        type uid
-        flags dynamic
-        size 16
-      }
-
+      '')}
       chain output {
         type filter hook output priority 0; policy accept;
-        ${chainFor agentUid agentPort leadPort}
-        ${chainFor leadUid leadPort agentPort}
+        ${forRoles chainFor}
       }
     '';
   };

@@ -458,3 +458,53 @@ sockets, per-uid egress, import crypto: "checked and OK").
 | M5 | The lead's egress is the agent's egress (vm_run, panes). npm is an exfil channel. | Real: document. |
 | M6 | Shared `/tmp`: agent could pre-create `/tmp/claude-1001`. | Partly: dirs are per uid, 0700; risk only if agent wins the race. |
 | m1-m9 | seed has all branches and stays in `/work`; `update-ref` failure path; `lead-export` accepts any dir; decoy `rex-team` session; rex autostart; OSC 52; shared group; `/proc` cmdline; plan limits. Probe gaps: host gateway, IPv6, listeners, `run0`/`machinectl`, real launch env. | To fix in C5. |
+
+### 10.10 C5 design (user accepted recommendations 1-5, 2026-12-13)
+
+Measured first: a Rex client cannot name an account over a Unix socket
+("local users use sudo to request another account"), so `judge` needs a
+second login-server instance. m5 is real: with `REX_SERVER` unset, the lead's
+`rex` autostarts a personal server as uid 1001 (panes would run as lead).
+Seed bundles removed from `/work/.lead-inbox`.
+
+| Slice | Content | Findings |
+|---|---|---|
+| C5a transfer | No transfer files in `/work`. `lead-seed REPO BOOKMARK...` pipes a named-branch bundle into `orb run -u lead lead-clone --stdin` (or `--fetch` into `refs/remotes/mac/*` of an existing clone). Outbox `/home/lead/.lead-outbox` (0700); `lead-import` reads it with `orb run -u lead cat`. `lead-export` only for `~/repos/*`. Atomic `update-ref --stdin`; refusal on failure. `lead-import` lists touched sensitive paths. Mac tools installed from the store (`home.packages`), not out-of-store links. Rule: review lead commits only in a separate jj workspace. | B1, M1 (swap), m1, m2, m3 |
+| C5b signer | System user `lead-signer` holds the key (`/var/lib/lead-signer`). Socket-activated signer, socket group `lead-sign` (only lead), SO_PEERCRED check, namespaces `git` and `lead-bundle` only, size limit, journald line per signature. `lead-ssh-keygen` acts as `ssh-keygen -Y sign` for jj and lead-export, and passes other operations to ssh-keygen. New key; old `~/.ssh/lead_signing` deleted; user replaces the Mac allowed_signers line. | M1 (key) |
+| C5c judge | User `judge` (uid 1002, own group). Second login server (`/run/rex-judge`), socket `/run/rex-judge-lead/judge.sock` for lead only, peer:1001 -> judge. Egress port 3130, Claude hosts only. Review input `/var/lib/rex-review` (lead writes, judge reads); results `/var/lib/rex-judge` (judge writes, lead reads). agent logged out of Claude; the three Claude login hosts leave `agentHosts`. | M2 |
+| C5d lead config | Rules at `/etc/claude-code/CLAUDE.md` (managed, role-scoped). rex-team skill vendored in dotfiles, installed root-owned at `/etc/lead/skills/rex-team`. Managed settings: `allowManagedHooksOnly`, Edit denies for `~/.claude`, `~/.ssh`, `~/.config/jj`, shell rc files, Read deny for Claude credentials. Lead group `lead`, `TMPDIR=/home/lead/.tmp`, `lead-claude` start wrapper. | M3, M6, m7 |
+| C5e rex-team | vm-lead: `--autostart=false` on every rex call, team session id kept in lead state, `vm_run` output through a pipe (no `/work` log read), export staging in `/work`, judge route through the judge socket, `collect` lists sensitive paths. | M1 (read), M4, m4, m5 |
+| C5f | Probes for all of the above plus review probe gaps; limits written (M5); Opus review. | M5, m6, m8, m9 |
+
+### 10.11 C5 results (2026-12-13)
+
+Built and switched from `/root/flake` (module digest checked). One fix on the
+way: `lead-signer-keygen` ordered before the socket made a cycle with
+`basic.target` (sockets.target); the signer instances now require it instead.
+
+| Check | Result |
+|---|---|
+| Transfer tests (VM, as agent) | 30/30: sources (orb/dir), atomic refs, sensitive paths, export only from `~/repos`, seed named branches, clone `--stdin`/`--fetch`, signer (uid, namespace, log fields), client (`-q -Y sign`). |
+| rex-team tests (VM, as agent) | 130/130 (16 new: autostart, recorded session, decoy label, log symlink/FIFO/hard link, symlinked `.runs`, export staging with read-only parent, judge prepare/pane/refusals, sensitive paths, symlinked result). |
+| Signer live | jj commit `sig=good`, git `%G?`=G; lead cannot read `/var/lib/lead-signer/key`; journal line per request (uid, namespace, sha256, tree, subject). New key `SHA256:FCkTj0fnE/3lxLcJShK/ZDJaF7lYRRGTPvPP7Hlft6Y`; old `~/.ssh/lead_signing` deleted. |
+| Export live | `atelier-2` in `~/.lead-outbox` (0700); export from `/work` refused. (Seq 1 was used by a failed try; gaps are harmless.) |
+| Probes | lead 62/62, judge 41/41, agent 44/45 (open: agent Claude logout, user step). New: judge socket acts as judge, no rex autostart, signer refuses other uids/namespaces, review/result dir rights, port 3130 per uid, IPv6, host gateway (direct and via squid: 403), run0/pkexec/machinectl, SSH_AUTH_SOCK, listener inventory. |
+
+Limits (review C4 M5, m6, m8, m9), kept on purpose:
+- The lead's egress is the agent's egress: whatever the lead runs as agent
+  (`vm_run`, panes) can reach GitHub. Do not put secrets or private repos in
+  `/work`. Narrowing the agent hosts is the only real control.
+- A steered lead can still ask the signer to sign anything. The signer limits
+  this to the lead uid and two namespaces and logs each request; it stops key
+  theft, not misuse. The Mac review (separate jj workspace, `sensitive` list)
+  stays the gate.
+- Managed Edit denies do not cover Bash. Each Bash command needs the user's
+  approval in the lead session.
+- Judges read untrusted review material and can be steered to a wrong verdict.
+  They cannot write lead files or `/work` results that the lead trusts.
+- agent can read `/proc/PID/cmdline` of lead and judge (no `hidepid` in the
+  container). Do not put secrets in argv.
+- Mac Rex app and OSC 52/OSC 8 from agent panes: not tested (m6).
+- Judge panes live in the judge Rex server; the Mac app shows them only when
+  attached to `/run/rex-judge/login-server.sock` (peer:0 maps to judge).
+- 10.2(5) is now built: managed `/etc/claude-code/CLAUDE.md`, root-owned skill.

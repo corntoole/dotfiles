@@ -2,6 +2,20 @@
 
 let
   dotfiles = "${config.home.homeDirectory}/.dotfiles";
+  # Mac side of the signed lead transfer, copied into the store (review C4
+  # B1): a lead commit in the checkout changes these tools only after the
+  # user reviews it and runs home-manager switch.
+  leadTransfer = ../hosts/agent-sandbox/lead-transfer;
+  leadTransferMac = pkgs.runCommand "lead-transfer-mac" { } ''
+    lib=$out/libexec/lead-transfer
+    mkdir -p $lib $out/bin
+    cp ${leadTransfer + "/lead_import.py"} $lib/lead_import.py
+    cp ${leadTransfer + "/lead_seed.py"} $lib/lead_seed.py
+    for t in import seed; do
+      printf '#!/bin/sh\nexec /usr/bin/python3 -I %s/lead_%s.py "$@"\n' "$lib" "$t" > $out/bin/lead-$t
+      chmod 0555 $out/bin/lead-$t
+    done
+  '';
 in
 
 {
@@ -15,6 +29,7 @@ in
     pkgs.neovim
     pkgs.blesh
     pkgs.shfmt
+    leadTransferMac
   ];
   home.file = {
     ".aliases".source = ../../.aliases;
@@ -47,9 +62,9 @@ in
     ".local/bin/claude-nosandbox".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/claude-nosandbox";
     ".local/bin/claude-lead".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/claude-lead";
     ".local/bin/lead-vm".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/lead-vm";
-    # Signed lead transfer, Mac side (plan section 10, C2).
-    ".local/bin/lead-import".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/nix_modules/hosts/agent-sandbox/lead-transfer/lead_import.py";
-    ".local/bin/lead-seed".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/nix_modules/hosts/agent-sandbox/lead-transfer/lead_seed.py";
+    # lead-import and lead-seed come from leadTransferMac (store), not links.
+    # The other links here stay out-of-store by the user's choice: review lead
+    # commits only in a separate jj workspace, never in this checkout.
     ".config/claude/lead-plugin".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/lead-plugin";
   };
 

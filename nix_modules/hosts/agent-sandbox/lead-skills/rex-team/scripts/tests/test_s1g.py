@@ -1,0 +1,199 @@
+"""C5: review C4 fixes in vm-lead mode (autostart, vm_run log, export staging,
+judge route, sensitive paths, safe result read)."""
+
+import contextlib
+import io
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import rex_claude  # noqa: E402
+import sandbox  # noqa: E402
+import vm_workspace  # noqa: E402
+import worker_result  # noqa: E402
+from test_s1f import BLOCK, SESSION, FakeRex, VmLeadBase  # noqa: E402
+
+
+class LogSwapRex(FakeRex):
+    """Agent replaces the vm_run log with a symlink, a FIFO or a hard link."""
+
+    def __init__(self, how, target, **kw):
+        super().__init__(sessions=[], **kw)
+        self.how, self.target = how, target
+
+    def __call__(self, argv, **kwargs):
+        argv_s = [str(a) for a in argv]
+        if argv_s[1:2] == ["run"]:
+            log = shlex.split(re.search(r"\) > (.*) 2>&1$", argv_s[-1]).group(1))[0]
+            os.unlink(log)
+            if self.how == "symlink":
+                os.symlink(self.target, log)
+            elif self.how == "fifo":
+                os.mkfifo(log)
+            elif self.how == "hardlink":
+                os.link(self.target, log)
+            self.calls.append(argv_s)
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps({"block_ids": ["block:r"]}), stderr="")
+        return super().__call__(argv, **kwargs)
+
+
+class AutostartTests(VmLeadBase):
+    def test_require_sets_autostart_off(self):
+        os.environ.pop("REX_AUTOSTART", None)
+        sandbox.require_vm_rex()
+        self.assertEqual(os.environ["REX_AUTOSTART"], "false")
+
+    def test_require_needs_rex_server(self):
+        os.environ.pop("REX_SERVER")
+        with self.assertRaises(sandbox.RexError):
+            sandbox.require_vm_rex()
+
+    def test_vm_run_refuses_without_rex_server(self):
+        os.environ.pop("REX_SERVER")
+        with self.assertRaises(sandbox.RexError):
+            sandbox.vm_run("rex", "true", runner=FakeRex())
+
+
+class VmRunLogTests(VmLeadBase):
+    def setUp(self):
+        super().setUp()
+        self.secret = self.root / "secret-key"  # same fs, so a hard link is possible in the test
+        self.secret.write_text("PRIVATE KEY\n")
+
+    def run_swap(self, how):
+        fake = LogSwapRex(how, self.secret)
+        code, output = sandbox.vm_run("rex", "true", "/work", runner=fake)
+        self.assertNotIn("PRIVATE KEY", output)
+        return output
+
+    def test_symlink_log_not_followed(self):
+        self.assertIn("not readable", self.run_swap("symlink"))
+
+    def test_fifo_log_refused(self):
+        self.assertIn("refused", self.run_swap("fifo"))
+
+    def test_hardlink_log_refused(self):
+        self.assertIn("refused", self.run_swap("hardlink"))
+        self.assertEqual(self.secret.read_text(), "PRIVATE KEY\n")
+
+    def test_symlinked_runs_dir_refused(self):
+        elsewhere = self.tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        os.symlink(elsewhere, self.root / ".runs")
+        with self.assertRaises(OSError):
+            sandbox.vm_run("rex", "true", runner=FakeRex())
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+
+class ExportStagingTests(VmLeadBase):
+    def test_export_stages_inside_root_when_parent_is_read_only(self):
+        src = self.tmp_path / "src"
+        src.mkdir()
+        (src / "a.txt").write_text("a\n")
+        os.chmod(self.tmp_path, 0o555)
+        self.addCleanup(os.chmod, self.tmp_path, 0o755)
+        with mock.patch.object(vm_workspace, "list_tracked", lambda s: ["a.txt"]):
+            out = vm_workspace.export(src, "ws1")
+        self.assertEqual((self.root / "ws1" / "a.txt").read_text(), "a\n")
+        self.assertEqual(out["vm"], str(self.root / "ws1"))
+        self.assertFalse([p for p in self.root.iterdir() if p.name.startswith(".rex-team-staging-")])
+
+
+class SensitiveTests(unittest.TestCase):
+    def test_sensitive_paths(self):
+        got = vm_workspace.sensitive_paths([
+            "src/a.py", ".claude/settings.json", "x/.mcp.json", "AGENTS.md", "flake.nix",
+            "rex-team/scripts/sandbox.py", "docs/readme.md", "bin/nix-switch", "x/hooks/pre",
+        ])
+        self.assertEqual(got, sorted([".claude/settings.json", "x/.mcp.json", "AGENTS.md", "flake.nix",
+                                      "rex-team/scripts/sandbox.py", "bin/nix-switch", "x/hooks/pre"]))
+
+
+class ResultReadTests(unittest.TestCase):
+    def test_symlinked_result_not_read(self):
+        with tempfile.TemporaryDirectory() as td:
+            real = Path(td) / "real.md"
+            worker_result.publish(str(real), "ready for review", "c", "k")
+            link = Path(td) / "result.md"
+            os.symlink(real, link)
+            self.assertIsNone(worker_result.read_result(link))
+            self.assertEqual(worker_result.read_result(real)["state"], "ready for review")
+            self.assertEqual(os.stat(real).st_mode & 0o777, 0o640)
+
+
+class JudgeTests(VmLeadBase):
+    def setUp(self):
+        super().setUp()
+        self.review = self.tmp_path / "review"
+        self.results = self.tmp_path / "results"
+        self.review.mkdir()
+        self.results.mkdir()
+        (self.review / "c5").mkdir()
+        os.environ.update({"REX_TEAM_REVIEW_DIR": str(self.review),
+                           "REX_TEAM_RESULT_DIR": str(self.results),
+                           "REX_JUDGE_SERVER": "unix:///run/rex-judge-lead/judge.sock"})
+
+    def test_prepare_judge(self):
+        out = worker_result.prepare_judge("C5 Review!", self.review / "c5")
+        run_dir = Path(out["run_dir"])
+        self.assertEqual(run_dir.parent, self.results.resolve())
+        self.assertRegex(run_dir.name, r"^judge-c5-review-[0-9a-f]{12}$")
+        self.assertFalse(run_dir.exists())  # the judge pane creates it
+        self.assertTrue(Path(out["dispatch_path"]).is_file())
+
+    def test_prepare_judge_refuses_work_workspace(self):
+        with self.assertRaises(ValueError):
+            worker_result.prepare_judge("x", self.root)
+
+    def run_main(self, *extra):
+        prompt = self.tmp_path / "prompt.md"
+        prompt.write_text("review it")
+        out = worker_result.prepare_judge("c5", self.review / "c5")
+        argv = ["rex_claude.py", "--workspace", str(self.review / "c5"), "--model", "opus",
+                "--effort", "high", "--label", "judge", "--result", out["result_path"],
+                "--prompt-file", str(prompt), "--judge", "--dry-run", *extra]
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(buf):
+            code = rex_claude.main()
+        return code, buf.getvalue(), out
+
+    def test_judge_pane_dry_run(self):
+        publisher_dir = self.tmp_path / "etc-skill"
+        publisher_dir.mkdir()
+        with mock.patch.object(rex_claude, "DEFAULT_WORKER_RESULT", publisher_dir / "worker_result.py"), \
+             mock.patch.object(Path, "home", lambda: self.tmp_path / "home"):
+            code, stdout, out = self.run_main()
+        self.assertEqual(code, 0)
+        command = json.loads(stdout)
+        self.assertEqual(command[1:4], ["-S", "unix:///run/rex-judge-lead/judge.sock", "split"])
+        script = command[-1]
+        self.assertIn(f"mkdir -m 2750 {out['run_dir']}", script)
+        self.assertIn("claude -p", script)
+        self.assertIn("--allowedTools", script)
+        self.assertNotIn("Edit", script.split("--allowedTools", 1)[1].split("--", 1)[0])
+
+    def test_judge_refuses_skill_in_lead_home(self):
+        with mock.patch.object(Path, "home", lambda: SCRIPTS.parent.parent):
+            with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+                self.run_main()
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_judge_refuses_result_in_work(self):
+        errors = rex_claude.check_judge_paths(str(self.root / "judge-x-0123456789ab/result.md"),
+                                              self.review / "c5", "/etc/x/worker_result.py")
+        self.assertIn("--result", errors)
+
+
+if __name__ == "__main__":
+    unittest.main()
