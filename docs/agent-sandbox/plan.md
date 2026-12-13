@@ -313,7 +313,7 @@ any jj or git command runs in that repo:
   today.
 - Mac client api 24 vs server api 31 worked for `ls` and `whoami`; check the GUI.
 
-### 10.5 C1 (written, not built)
+### 10.5 C1 (built 2026-12-13, probes pass)
 
 Files: `flake.nix` (input `rex`, follows `nixpkgs-sandbox`; module on
 `agent-sandbox`), `hosts/agent-sandbox/lead.nix` (new), `egress.nix`,
@@ -340,3 +340,28 @@ then probes: lead socket owner, `rex whoami` as lead = agent, pane uid 501,
 agent cannot open `/home/lead` or `lead.sock`, lead egress (allowed and
 refused hosts, port 3128 refused), agent cannot use 3129, journald
 persistent, squid `lp=`.
+
+C1 results (2026-12-13). Flake copied via `/work`, checked by SHA-256 of all
+148 files in `/root/flake`, `rex` locked to 1.0.1, built (squid parse check
+passes), switched.
+
+| Probe | Result |
+|---|---|
+| `/run/rex-lead/lead.sock` | `lead:root 0600`, directory `root 0755` |
+| lead `rex whoami` | uid 1001 via login-server, acting as agent |
+| lead pane uid | 501 |
+| lead writes `/run/rex-lead` | denied |
+| lead `mac id` | fails (no socket) |
+| agent reads `/home/lead` | denied |
+| agent opens `lead.sock`, `login-server.sock` | EACCES |
+| lead 3129: api.anthropic.com, claude.ai, platform.claude.com, console.anthropic.com | tunnel (404, 403 from site, 200, 301) |
+| lead 3129: github.com, example.com | squid TCP_DENIED (curl 60) |
+| lead via 3128, lead direct 1.1.1.1 | dropped (timeout) |
+| agent 3128: github.com | 200; claude.ai: TCP_DENIED |
+| agent via 3129, agent direct | dropped (timeout) |
+| journald | persistent; login-server logs uid, account, status |
+| squid access.log | `lp=3128` / `lp=3129` per line, TCP_DENIED visible |
+
+Notes: socket-level refusals (EACCES) are not in the Rex log; only
+connections that reach the login server are. The spike user's stale
+`/run/user/1500` mount caused a dbus warning on switch; removed.
