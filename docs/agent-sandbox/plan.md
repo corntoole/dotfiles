@@ -405,3 +405,25 @@ journald entry with `_UID` 1001.
 Limits: a signature shows that the lead made the commit, not that the
 content is safe; the user still reviews the diff. A worker can delete or
 corrupt outbox files (import refuses; denial of service only).
+
+### 10.7 C3: rex-team VM-lead mode (built 2026-12-13, tests pass)
+
+skills `rex-team/scripts`: `sandbox.py` (`vm_lead()`, `worker_argv`,
+`team_session`, `vm_run`, `first_json`, `VM_BASH`; `to_vm_path` is the
+identity in vm-lead mode), `rex_pi.py`, `rex_readiness.py`, `rex_claude.py`
+(vm-lead branches; `--no-sandbox` refused), new `vm_run.py`, tests
+`test_s1f.py`; docs `SKILL.md`, `references/tools.md`. dotfiles `lead.nix`
+sets `REX_TEAM_MODE=vm-lead` for lead.
+
+Live facts: `rex ... --shell=none` resolves the program in the Rex service
+PATH (no bash on NixOS), so panes use `/run/current-system/sw/bin/bash -lc`.
+`rex run --json` prints indented JSON. On the `/work` virtiofs mount, mode
+bits do not separate lead and agent (each sees itself as owner).
+
+Evidence: 114/114 tests in the VM (as agent). Live as lead (scripts copied
+to `/home/lead`, hash checked): `vm_run.py -- id -u` = 501, exit codes pass
+through, `pi auth check` as agent = ready, vm-run blocks closed; `rex_pi.py`
+opened a Pi pane in session `rex-team` running as agent with the right model
+and thinking; `rex_claude.py --dry-run` gives a bash -lc pane, user settings
+only, allow rule on the run-dir `worker_result.py`. Test session and files
+removed.

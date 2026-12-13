@@ -79,6 +79,8 @@ in
       export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
       export DISABLE_TELEMETRY=1
       export REX_SERVER=unix://${leadSock}
+      # rex-team skill: the lead runs in the VM (panes as agent, no orb).
+      export REX_TEAM_MODE=vm-lead
       unset REX_BLOCK REX_SESSION REX_BIN_DIR
     fi
   '';
