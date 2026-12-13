@@ -67,24 +67,33 @@ def vm_lead_pane(model, effort, result, prompt, workspace, read_only):
 
 
 JUDGE_TOOLS = ["Read", "Grep", "Glob"]
+# Root-owned Claude Code in the VM (sandbox-install-claude); never the
+# judge-writable ~/.npm-global copy (review C5 M2).
+SYSTEM_CLAUDE = "/opt/claude-code/bin/claude"
 
 
 def judge_pane(model, effort, result, prompt, workspace, publisher):
     """vm-lead judge pane (review C4 M2): runs as `judge` through the judge
     Rex server. Claude runs in print mode (no trust prompt, no permission
     prompts: only read tools and the publish command are allowed). The pane
-    creates the result dir (the lead cannot write the judge dir)."""
+    creates the result dir (the lead cannot write the judge dir).
+
+    Review C5 M1/m9: bash runs with --noprofile --norc and loads only the
+    root-owned /etc/profile, so judge-writable dotfiles never run; publish
+    may write only WORKER_RESULT_PATH; no MCP servers (--strict-mcp-config)."""
     run_dir = Path(result).parent
     settings = build_settings(result, publisher, read_only=False)
     rule = settings["permissions"]["allow"][0]
     argv = ["/usr/bin/env", f"GIT_CEILING_DIRECTORIES={Path(workspace).parent}",
-            "claude", "-p", "--setting-sources", "user", "--model", model, "--effort", effort,
+            f"WORKER_RESULT_PATH={result}",
+            SYSTEM_CLAUDE, "-p", "--strict-mcp-config", "--setting-sources", "user",
+            "--model", model, "--effort", effort,
             "--settings", json.dumps(settings),
             "--allowedTools", ",".join([*JUDGE_TOOLS, rule]),
             "--", prompt]
-    script = (f"umask 027 && mkdir -m 2750 {shlex.quote(str(run_dir))} && "
+    script = (f". /etc/profile && umask 027 && mkdir -m 2750 {shlex.quote(str(run_dir))} && "
               f"cd {shlex.quote(str(workspace))} && exec {shlex.join(argv)}")
-    return [sandbox.VM_BASH, "-lc", script]
+    return [sandbox.VM_BASH, "--noprofile", "--norc", "-c", script]
 
 
 def check_judge_paths(result, workspace, publisher):

@@ -70,6 +70,25 @@ def commit_summary(data: bytes) -> dict:
     return out
 
 
+def manifest_summary(data: bytes) -> dict:
+    """repo, seq and refs of a lead-bundle manifest, for the log (review C5
+    m5). The manifest is lead input: only bounded, plain fields are kept."""
+    try:
+        m = json.loads(data)
+    except ValueError:
+        return {"manifest": "not JSON"}
+    if not isinstance(m, dict):
+        return {"manifest": "not an object"}
+    out = {}
+    for k in ("repo", "seq"):
+        if isinstance(m.get(k), (str, int)):
+            out[k] = str(m[k])[:64]
+    refs = m.get("refs")
+    if isinstance(refs, dict):
+        out["refs"] = {str(r)[:140]: str(v)[:64] for r, v in list(refs.items())[:32]}
+    return out
+
+
 def handle(conn: socket.socket, peer_uid: int, peer_pid: int, key: str = KEY) -> tuple[bytes, dict]:
     rec: dict = {"event": "sign", "peer_uid": peer_uid, "peer_pid": peer_pid, "result": "refused"}
     try:
@@ -86,6 +105,8 @@ def handle(conn: socket.socket, peer_uid: int, peer_pid: int, key: str = KEY) ->
         rec["sha256"] = hashlib.sha256(data).hexdigest()
         if ns == "git":
             rec.update(commit_summary(data))
+        else:
+            rec.update(manifest_summary(data))
         r = subprocess.run([SSH_KEYGEN, "-q", "-Y", "sign", "-f", key, "-n", ns],
                            input=data, capture_output=True, timeout=TIMEOUT)
         if r.returncode != 0 or not r.stdout.startswith(b"-----BEGIN SSH SIGNATURE-----"):

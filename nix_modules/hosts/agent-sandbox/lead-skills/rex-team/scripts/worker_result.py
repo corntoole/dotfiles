@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import shutil
 import stat
 import tempfile
 import time
@@ -54,7 +53,7 @@ def prepare(slice_name, workspace, parent=None, sandbox=False, reason=None):
         parent = parent or os.environ.get("REX_TEAM_RUNS_DIR")
         if not parent:
             parent = sandbox_paths.host_root() / ".runs"
-            parent.mkdir(parents=True, exist_ok=True)
+            os.close(sandbox_paths._runs_dir_fd()[0])  # creates it; refuses a symlink
         sandbox_paths.to_vm_path(parent)  # ValueError when outside the host root
         sandbox_paths.to_vm_path(workspace)
     else:
@@ -64,8 +63,15 @@ def prepare(slice_name, workspace, parent=None, sandbox=False, reason=None):
         raise ValueError("result parent must be a directory")
     _outside_workspace(parent, workspace)
 
-    run_dir = Path(tempfile.mkdtemp(prefix="worker-result-", dir=parent))
-    os.chmod(run_dir, 0o700)
+    # The parent may be agent-writable (/work/.runs): only fd calls below it,
+    # O_EXCL | O_NOFOLLOW, fchmod (review C5 M4).
+    parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    name = f"worker-result-{secrets.token_hex(6)}"
+    os.mkdir(name, 0o700, dir_fd=parent_fd)
+    run_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    os.close(parent_fd)
+    os.fchmod(run_fd, 0o700)
+    run_dir = parent / name
     result_path = run_dir / "result.md"
     dispatch_path = run_dir / "dispatch.json"
     dispatch = {
@@ -76,18 +82,28 @@ def prepare(slice_name, workspace, parent=None, sandbox=False, reason=None):
         "sandbox": bool(sandbox),
         "sandbox_reason": None if sandbox else reason,
     }
-    if sandbox:
-        script = run_dir / "worker_result.py"
-        shutil.copyfile(Path(__file__).resolve(), script)
-        os.chmod(script, 0o700)
-        dispatch["result_path_vm"] = sandbox_paths.to_vm_path(result_path)
-        dispatch["publish_script_vm"] = sandbox_paths.to_vm_path(script)
-        dispatch["workspace_vm"] = sandbox_paths.to_vm_path(workspace)
-    with dispatch_path.open("x", encoding="utf-8") as stream:
-        json.dump(dispatch, stream, indent=2)
-        stream.write("\n")
-    os.chmod(dispatch_path, 0o600)
+    try:
+        if sandbox:
+            script = run_dir / "worker_result.py"
+            _write_new(run_fd, "worker_result.py", Path(__file__).resolve().read_bytes(), 0o700)
+            dispatch["result_path_vm"] = sandbox_paths.to_vm_path(result_path)
+            dispatch["publish_script_vm"] = sandbox_paths.to_vm_path(script)
+            dispatch["workspace_vm"] = sandbox_paths.to_vm_path(workspace)
+        _write_new(run_fd, "dispatch.json", (json.dumps(dispatch, indent=2) + "\n").encode(), 0o600)
+    finally:
+        os.close(run_fd)
     return {**dispatch, "dispatch_path": str(dispatch_path)}
+
+
+def _write_new(dir_fd, name, data, mode):
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
+    try:
+        os.fchmod(fd, mode)
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+    finally:
+        os.close(fd)
 
 
 JUDGE_NAME_RE = re.compile(r"^judge-[a-z0-9][a-z0-9-]{0,47}-[0-9a-f]{12}$")
@@ -125,11 +141,27 @@ def prepare_judge(slice_name, workspace):
     return {**dispatch, "dispatch_path": str(path)}
 
 
+RESULT_ENV = "WORKER_RESULT_PATH"
+
+
 def publish(result_path, status, changes, checks):
-    """Write a complete result beside its target, then rename it into place."""
+    """Write a complete result beside its target, then rename it into place.
+
+    When WORKER_RESULT_PATH is set (judge panes), it is the only path allowed:
+    a --result for any other path is refused (review C5 M1). The write goes
+    through an O_NOFOLLOW fd of the result's directory, never by path."""
+    pinned = os.environ.get(RESULT_ENV, "").strip()
+    if pinned:
+        if result_path and Path(result_path) != Path(pinned):
+            raise ValueError(f"--result must be {pinned} (set by the pane)")
+        result_path = pinned
+    if not result_path:
+        raise ValueError("give --result")
     result_path = Path(result_path).expanduser()
     if not result_path.is_absolute():
         raise ValueError("result path must be absolute")
+    if pinned and result_path.name != "result.md":
+        raise ValueError("pinned result path must end in result.md")
     if status not in STATUSES:
         raise ValueError(f"status must be one of: {', '.join(STATUSES)}")
     if not changes.strip() or not checks.strip():
@@ -139,20 +171,26 @@ def publish(result_path, status, changes, checks):
         f"## Changes\n{changes.strip()}\n\n"
         f"## Checks or blockers\n{checks.strip()}\n"
     )
-    descriptor, temporary = tempfile.mkstemp(prefix=".result-", dir=result_path.parent)
+    dir_fd = os.open(result_path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    temporary = f".result-{secrets.token_hex(6)}"
     try:
-        os.fchmod(descriptor, 0o640)  # judge results: the lead reads them through its group
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(body)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, result_path)
-    except BaseException:
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o640, dir_fd=dir_fd)
         try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
-        raise
+            os.fchmod(descriptor, 0o640)  # judge results: the lead reads them through its group
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(body)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, result_path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        except BaseException:
+            try:
+                os.unlink(temporary, dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
+            raise
+    finally:
+        os.close(dir_fd)
 
 
 def read_result(result_path):
@@ -220,7 +258,7 @@ def main():
                          help="vm-lead: judge run (workspace under the review dir, result in the judge dir)")
 
     command = commands.add_parser("publish", help="atomically publish a Markdown result")
-    command.add_argument("--result", required=True)
+    command.add_argument("--result", help="result path (judge panes: from WORKER_RESULT_PATH)")
     command.add_argument("--status", required=True, choices=STATUSES)
     command.add_argument("--changes", required=True)
     command.add_argument("--checks", required=True)

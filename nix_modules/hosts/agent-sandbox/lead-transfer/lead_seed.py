@@ -28,7 +28,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent))
-from lead_import import REPOS, STATE_DIR, VM_MACHINE, OrbSource, append_log, git_env  # noqa: E402
+from lead_import import REPOS, STATE_DIR, VM_MACHINE, OrbSource, append_log, clean, git_env  # noqa: E402
 
 BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 VM_LEAD_CLONE = "/run/current-system/sw/bin/lead-clone"
@@ -82,7 +82,14 @@ def main(argv: list[str] | None = None) -> int:
         if a.fetch:
             argv2.append("--fetch")
         argv2 += [a.repo, digest]
-        rc = subprocess.run(argv2, input=data).returncode
+        # VM output goes to the Mac terminal only after clean() (review C5 m2).
+        r = subprocess.run(argv2, input=data, capture_output=True)
+        rc = r.returncode
+        for stream, text in ((sys.stdout, r.stdout), (sys.stderr, r.stderr)):
+            if text:
+                stream.write(clean(text[-65536:].decode(errors="replace")))
+                if not text.endswith(b"\n"):
+                    stream.write("\n")
         record["target"] = f"orb:{VM_MACHINE}"
         record["result"] = "ok" if rc == 0 else f"lead-clone exit {rc}"
     STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)

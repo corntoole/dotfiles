@@ -279,6 +279,32 @@ class LeadTransferTest(unittest.TestCase):
         self.assertEqual(rec["result"], "accepted", rec)
         self.assertEqual(rec["sensitive"], ["dot_config/x.lua"])
 
+    def test_sensitive_nonascii_and_nested_skill(self):
+        d = self.f.lead / "dot_config"
+        d.mkdir()
+        (d / "\u00e9.lua").write_text("x\n")
+        s = self.f.lead / ".agents/skills/rex-team/scripts"
+        s.mkdir(parents=True)
+        (s / "x.py").write_text("x\n")
+        sh("git", "add", "-A", cwd=self.f.lead)
+        sh("git", "commit", "-q", "-m", "q", cwd=self.f.lead)
+        self.f.export()
+        rec = self.f.do_import("dotfiles-1")
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual(sorted(rec["sensitive"]),
+                         [".agents/skills/rex-team/scripts/x.py", "dot_config/\u00e9.lua"])
+
+    def test_pinned_key_mismatch_refused(self):
+        self.f.commit("one\n")
+        self.f.export()
+        rec = lead_import.import_bundle(
+            "dotfiles-1", repos={"dotfiles": self.f.main},
+            source=lead_import.DirSource(self.f.share, ".lead-outbox"), allowed=self.f.allowed,
+            state_dir=self.f.import_state, pinned_key="SHA256:" + "A" * 43)
+        self.assertEqual(rec["result"], "refused", rec)
+        self.assertIn("pinned", rec["reason"])
+        self.assertIsNone(self.f.remote_ref())
+
     def test_ref_update_is_all_or_nothing(self):
         self.f.commit("one\n")
         sh("git", "branch", "aaa", cwd=self.f.lead)
@@ -375,6 +401,15 @@ class ClientArgsTest(unittest.TestCase):
         self.assertFalse(c.is_sign(["-Y"]))
 
 
+class CleanTest(unittest.TestCase):
+    def test_escapes_removed(self):
+        out = lead_import.clean("ok\x1b]52;c;QUJD\x07 \x9b2J\tx\n")
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("\x07", out)
+        self.assertNotIn("\x9b", out)
+        self.assertIn("\tx\n", out)
+
+
 class SignerTest(unittest.TestCase):
     def setUp(self):
         import lead_signer
@@ -460,6 +495,13 @@ class SignerTest(unittest.TestCase):
         t.join()
         self.assertEqual(rc, 0)
         self.assertTrue(self.verify(b"{}\n", (self.root / "m.json.sig").read_bytes(), "lead-bundle"))
+
+
+    def test_manifest_summary(self):
+        m = json.dumps({"repo": "dotfiles", "seq": 3, "refs": {"refs/heads/x": "a" * 40}}).encode()
+        self.assertEqual(self.signer.manifest_summary(m),
+                         {"repo": "dotfiles", "seq": "3", "refs": {"refs/heads/x": "a" * 40}})
+        self.assertEqual(self.signer.manifest_summary(b"[1]"), {"manifest": "not an object"})
 
 
 if __name__ == "__main__":

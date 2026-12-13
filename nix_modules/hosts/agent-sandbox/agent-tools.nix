@@ -53,7 +53,36 @@ let
       done
     '';
   };
+  # Root-owned Claude Code for lead-claude and judge panes (review C5 M2):
+  # neither lead nor judge can change /opt/claude-code. Run as root, once and
+  # after a pin change:  orb run -m agent-sandbox -u root sandbox-install-claude
+  # Root egress is not limited by the per-uid rules; npm checks the tarball
+  # integrity from the registry metadata.
+  claudePin = pins."@anthropic-ai/claude-code";
+  sandbox-install-claude = pkgs.writeShellApplication {
+    name = "sandbox-install-claude";
+    runtimeInputs = [ pkgs.nodejs_22 pkgs.coreutils pkgs.findutils ];
+    text = ''
+      if [ "$(id -u)" != 0 ]; then
+        echo "sandbox-install-claude: run as root" >&2
+        exit 1
+      fi
+      umask 022
+      prefix=/opt/claude-code
+      tmp=$(mktemp -d /opt/.claude-code-new.XXXXXX)
+      npm install -g --no-fund --no-audit --cache /root/.npm --prefix "$tmp" \
+        "@anthropic-ai/claude-code@${claudePin}"
+      chown -R root:root "$tmp"
+      chmod -R go-w "$tmp"
+      chmod 0755 "$tmp"
+      rm -rf "$prefix.old"
+      if [ -e "$prefix" ]; then mv "$prefix" "$prefix.old"; fi
+      mv "$tmp" "$prefix"
+      rm -rf "$prefix.old"
+      "$prefix/bin/claude" --version
+    '';
+  };
 in
 {
-  environment.systemPackages = [ agent-install-tools ];
+  environment.systemPackages = [ agent-install-tools sandbox-install-claude ];
 }

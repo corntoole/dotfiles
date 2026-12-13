@@ -27,7 +27,8 @@ let
     "claude.ai"
     "platform.claude.com"
     "console.anthropic.com"
-    "registry.npmjs.org"
+    # No npm (review C5 m4): Claude Code comes from /opt/claude-code
+    # (sandbox-install-claude, root). npm publish would be an exfil channel.
   ];
   # Claude Code API and login only (review judges, C5).
   judgeHosts = [
@@ -203,6 +204,12 @@ in
       chain output {
         type filter hook output priority 0; policy accept;
         ${forRoles chainFor}
+        # Nix builders (fixed-output fetches) keep egress.
+        meta skgid ${toString config.ids.gids.nixbld} accept
+        # Every other uid >= 1000 has no egress: users without a role, and
+        # uids from user namespaces (review C5 M3). System users < 1000 and
+        # root keep the default.
+        meta skuid >= 1000 counter drop
       }
     '';
   };

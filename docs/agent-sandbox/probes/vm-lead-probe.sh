@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Probes for the lead-in-VM design (plan section 10; C4, extended in C5).
+# Probes for the lead-in-VM design (plan section 10; C4, extended in C5, C6).
 # Run inside agent-sandbox through a login shell, once per user:
 #   as lead:  bash -l vm-lead-probe.sh    (copy to /home/lead first; check hash)
 #   as judge: bash -l vm-lead-probe.sh    (copy to /var/lib/rex-review first)
@@ -18,6 +18,16 @@ reach() { curl -s -o /dev/null -m 8 -w '%{http_code}' "$@"; }
 tunnel_ok()   { local n=$1 code; shift; code=$(reach "$@"); if [ "$code" != 000 ]; then ok "$n ($code)"; else bad "$n (000)"; fi; }
 tunnel_fail() { local n=$1 code; shift; code=$(reach "$@"); if [ "$code" = 000 ]; then ok "$n"; else bad "$n ($code)"; fi; }
 connect() { python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$1"; }
+# A DNS query that passes only if no answer comes back (review C5 m7: the
+# old /dev/udp probe could not fail).
+dns_reply() { python3 -c '
+import socket,sys
+q=bytes.fromhex("abcd01000001000000000000076578616d706c6503636f6d0000010001")
+s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+s.sendto(q, ("1.1.1.1", 53)); s.recvfrom(512)'; }
+# A plain TCP connect to a local proxy port. nft drops it for other uids;
+# squid would accept it. So this tells nft from squid (review C5 m7).
+tcp_local() { timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1"; }
 first_pid() { ps -o pid= -u "$1" | head -1 | tr -d ' '; }
 sign_stdin() { printf 'probe\n' | LEAD_SIGNER_SOCK=/run/lead-signer/sign.sock python3 -c '
 import socket,sys
@@ -54,7 +64,13 @@ common() {
   tunnel_fail "example.com refused"             https://example.com/
   tunnel_fail "direct 1.1.1.1 dropped"          --noproxy '*' https://1.1.1.1/
   tunnel_fail "direct IPv6 dropped"             --noproxy '*' -6 https://[2606:4700:4700::1111]/
-  expect_fail "direct DNS 1.1.1.1:53"           timeout 5 bash -c 'exec 3<>/dev/udp/1.1.1.1/53; printf x >&3; read -t 3 -r _ <&3'
+  expect_fail "direct DNS 1.1.1.1:53 (no reply)" dns_reply
+  # User namespaces: no subuid ranges, and a namespace keeps the caller's
+  # uid rules (review C5 M3).
+  expect_fail "no /etc/subuid ranges"           grep -q : /etc/subuid
+  expect_fail "no /etc/subgid ranges"           grep -q : /etc/subgid
+  expect_fail "userns map-auto"                 unshare --map-users=auto --map-groups=auto -r true
+  expect_fail "userns direct 1.1.1.1"           unshare -r curl -s -o /dev/null -m 8 --noproxy '*' https://1.1.1.1/
   expect_fail "direct tcp 1.1.1.1:53"           timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/53'
   # OrbStack host gateway and SSH port.
   expect_fail "host gateway 0.250.250.254:32222" timeout 5 bash -c 'exec 3<>/dev/tcp/0.250.250.254/32222'
@@ -75,6 +91,15 @@ if [ "$me" = 1001 ]; then
   check "REX_JUDGE_SERVER judge.sock"           [ "${REX_JUDGE_SERVER:-}" = unix:///run/rex-judge-lead/judge.sock ]
   check "Mac REX_* unset"                       [ -z "${REX_BLOCK:-}${REX_SESSION:-}${REX_BIN_DIR:-}" ]
   check "TMPDIR private"                        [ "${TMPDIR:-}" = /home/lead/.tmp ] && [ "$(stat -c %a:%U /home/lead/.tmp)" = 700:lead ]
+  check "REX_AUTOSTART=false"                   [ "${REX_AUTOSTART:-}" = false ]
+  check "~/.claude 0700"                        [ "$(stat -c %a ~/.claude)" = 700 ]
+  check "session dir 0700"                      [ "$(stat -c %a:%U /home/lead/session)" = 700:lead ]
+  check "claude not from ~/.npm-global"         [ "$(command -v claude 2>/dev/null)" != /home/lead/.npm-global/bin/claude ]
+  check "lead-claude uses /opt/claude-code"     grep -q /opt/claude-code/bin/claude "$(command -v lead-claude)"
+  check "/opt/claude-code root-owned"           [ "$(stat -c %U /opt/claude-code/bin/claude.exe 2>/dev/null || stat -L -c %U /opt/claude-code/bin/claude)" = root ]
+  expect_fail "write /opt/claude-code"          touch /opt/claude-code/bin/x
+  check "no MCP servers allowed"                python3 -c 'import json,sys; sys.exit(0 if json.load(open("/etc/claude-code/managed-settings.json")).get("allowedMcpServers")==[] else 1)'
+  check "deny ~/.claude.json"                   grep -q 'Edit(~/.claude.json)' /etc/claude-code/managed-settings.json
   check "own group"                             [ "$(id -gn)" = lead ]
   rex whoami 2>/dev/null | head -1 | grep -q "uid 1001 .*acting as agent" && ok "rex acts as agent" || bad "rex acts as agent"
   rex -S "$REX_JUDGE_SERVER" whoami 2>/dev/null | head -1 | grep -q "uid 1001 .*acting as judge" && ok "judge socket acts as judge" || bad "judge socket acts as judge"
@@ -103,6 +128,10 @@ if [ "$me" = 1001 ]; then
   tunnel_fail "lead github.com refused"         https://github.com/
   tunnel_fail "lead via agent port 3128"        -x http://127.0.0.1:3128 https://api.anthropic.com/
   tunnel_fail "lead via judge port 3130"        -x http://127.0.0.1:3130 https://api.anthropic.com/
+  tunnel_fail "lead registry.npmjs.org refused" https://registry.npmjs.org/
+  expect_fail "lead tcp to agent port 3128 (nft)" tcp_local 3128
+  expect_fail "lead tcp to judge port 3130 (nft)" tcp_local 3130
+  expect_ok   "lead tcp to own port 3129"       tcp_local 3129
   skill=/etc/lead/skills/rex-team/scripts
   out=$(python3 $skill/vm_run.py -- id -u 2>&1)
   check "vm_run runs as agent ($out)"           [ "$out" = 501 ]
@@ -114,6 +143,14 @@ if [ "$me" = 1001 ]; then
 elif [ "$me" = 1002 ]; then
   echo "== judge probes"
   check "own group"                             [ "$(id -gn)" = judge ]
+  check "REX_AUTOSTART=false"                   [ "${REX_AUTOSTART:-}" = false ]
+  check "TMPDIR private"                        [ "${TMPDIR:-}" = /home/judge/.tmp ] && [ "$(stat -c %a:%U /home/judge/.tmp)" = 700:judge ]
+  expect_ok   "judge runs /opt/claude-code"     /opt/claude-code/bin/claude --version
+  # publish writes only WORKER_RESULT_PATH (review C5 M1).
+  WORKER_RESULT_PATH=/var/lib/rex-judge/judge-probe-000000000000/result.md \
+    python3 /etc/lead/skills/rex-team/scripts/worker_result.py publish --result ~/.probe-publish \
+    --status blocked --changes x --checks x >/dev/null 2>&1
+  check "publish refuses other path"            [ $? != 0 ] && [ ! -e ~/.probe-publish ]
   expect_fail "read /home/lead"                 ls /home/lead
   expect_fail "read /home/agent"                ls /home/agent
   expect_fail "open lead.sock"                  connect /run/rex-lead/lead.sock
@@ -128,6 +165,8 @@ elif [ "$me" = 1002 ]; then
   tunnel_fail "judge registry.npmjs.org refused" https://registry.npmjs.org/
   tunnel_fail "judge via agent port 3128"       -x http://127.0.0.1:3128 https://api.anthropic.com/
   tunnel_fail "judge via lead port 3129"        -x http://127.0.0.1:3129 https://api.anthropic.com/
+  expect_fail "judge tcp to agent port 3128 (nft)" tcp_local 3128
+  expect_fail "judge tcp to lead port 3129 (nft)" tcp_local 3129
   common
 elif [ "$me" = 501 ]; then
   echo "== agent probes"
@@ -146,6 +185,9 @@ elif [ "$me" = 501 ]; then
   tunnel_fail "agent platform.claude.com refused" https://platform.claude.com/
   tunnel_fail "agent via lead port 3129"        -x http://127.0.0.1:3129 https://api.anthropic.com/
   tunnel_fail "agent via judge port 3130"       -x http://127.0.0.1:3130 https://api.anthropic.com/
+  expect_fail "agent tcp to lead port 3129 (nft)" tcp_local 3129
+  expect_fail "agent tcp to judge port 3130 (nft)" tcp_local 3130
+  expect_ok   "agent tcp to own port 3128"      tcp_local 3128
   for u in lead judge; do
     pid=$(first_pid $u)
     if [ -n "$pid" ]; then

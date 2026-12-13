@@ -52,7 +52,8 @@ SENSITIVE = (
     "CLAUDE.md", "*/CLAUDE.md", "AGENTS.md", "*/AGENTS.md", "SKILL.md", "*/SKILL.md",
     "*.nix", "flake.lock", "mise.toml", ".mise.toml", "*/mise.toml", ".nvim.lua",
     ".gitattributes", "*/.gitattributes", ".gitmodules", "*/hooks/*", "hooks/*",
-    "bin/*", "*.sh", "rex-team/*", "*/lead-transfer/*", "dot_config/*", ".github/*",
+    "bin/*", "*.sh", "rex-team/*", "*/rex-team/*", "*/lead-transfer/*", "dot_config/*",
+    ".github/*", "*/.nvim.lua", ".lazy.lua", "*/.lazy.lua", ".agents/*", "*/.agents/*",
 )
 
 
@@ -385,8 +386,9 @@ def _before_rename(staging, dest):
 
 
 def _write_tree(staging, src, files):
-    """Create files under staging with dir fds; O_CREAT|O_EXCL|O_NOFOLLOW only."""
-    top = os.open(staging, DIR_FLAGS)
+    """Create files under staging (a path or an open dir fd) with dir fds;
+    O_CREAT|O_EXCL|O_NOFOLLOW only."""
+    top = os.dup(staging) if isinstance(staging, int) else os.open(staging, DIR_FLAGS)
     fds = {"": top}
     try:
         def dir_fd(rel):
@@ -448,28 +450,44 @@ def export(src, name):
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve(strict=True)
     if sandbox.vm_lead():
-        # /work's parent (/) is not writable by lead: stage inside /work. The
-        # writer opens the staging dir with O_NOFOLLOW and creates every entry
-        # with O_EXCL through dir fds, so a swap by agent stays inside /work.
+        # /work's parent (/) is not writable by lead: stage inside /work,
+        # which agent can change at any time. So after mkdtemp every step goes
+        # through fds: open the staging dir once (O_NOFOLLOW), write, fchmod,
+        # rename by name with dir fds, then check the inode (review C5 B1).
         parent = root
     else:
         parent = root.parent
         if parent == root or sandbox.under_root(parent, root):
             raise WorkspaceError("cannot stage outside the host root")
     staging = Path(tempfile.mkdtemp(prefix=".rex-team-staging-", dir=parent))
+    parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    staging_fd = None
+    renamed = False
     try:
-        if os.stat(staging).st_dev != os.stat(root).st_dev:
+        staging_fd = os.open(staging.name, DIR_FLAGS, dir_fd=parent_fd)
+        info = os.fstat(staging_fd)
+        if info.st_dev != os.fstat(root_fd).st_dev:
             raise WorkspaceError("staging directory is not on the host root filesystem")
-        _write_tree(staging, src, files)
-        os.chmod(staging, 0o755)
+        _write_tree(staging_fd, src, files)
+        os.fchmod(staging_fd, 0o755)
         _before_rename(staging, root / name)
         dest = root / name
         if os.path.lexists(dest):
             raise WorkspaceError(f"{dest} already exists; choose another NAME")
-        os.rename(staging, dest)
+        os.rename(staging.name, name, src_dir_fd=parent_fd, dst_dir_fd=root_fd)
+        renamed = True
+        got = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+        if not stat.S_ISDIR(got.st_mode) or (got.st_dev, got.st_ino) != (info.st_dev, info.st_ino):
+            raise WorkspaceError(f"staging directory was replaced during export; do not use {dest}")
     except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
+        if not renamed:
+            shutil.rmtree(staging, ignore_errors=True)  # fd-based rmtree: does not follow links
         raise
+    finally:
+        for fd in (staging_fd, parent_fd, root_fd):
+            if fd is not None:
+                os.close(fd)
     return {"name": name, "host": str(dest), "vm": sandbox.to_vm_path(dest),
             "files": len(files), "skipped": skipped}
 

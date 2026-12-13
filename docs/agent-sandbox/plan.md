@@ -473,7 +473,7 @@ Seed bundles removed from `/work/.lead-inbox`.
 | C5b signer | System user `lead-signer` holds the key (`/var/lib/lead-signer`). Socket-activated signer, socket group `lead-sign` (only lead), SO_PEERCRED check, namespaces `git` and `lead-bundle` only, size limit, journald line per signature. `lead-ssh-keygen` acts as `ssh-keygen -Y sign` for jj and lead-export, and passes other operations to ssh-keygen. New key; old `~/.ssh/lead_signing` deleted; user replaces the Mac allowed_signers line. | M1 (key) |
 | C5c judge | User `judge` (uid 1002, own group). Second login server (`/run/rex-judge`), socket `/run/rex-judge-lead/judge.sock` for lead only, peer:1001 -> judge. Egress port 3130, Claude hosts only. Review input `/var/lib/rex-review` (lead writes, judge reads); results `/var/lib/rex-judge` (judge writes, lead reads). agent logged out of Claude; the three Claude login hosts leave `agentHosts`. | M2 |
 | C5d lead config | Rules at `/etc/claude-code/CLAUDE.md` (managed, role-scoped). rex-team skill vendored in dotfiles, installed root-owned at `/etc/lead/skills/rex-team`. Managed settings: `allowManagedHooksOnly`, Edit denies for `~/.claude`, `~/.ssh`, `~/.config/jj`, shell rc files, Read deny for Claude credentials. Lead group `lead`, `TMPDIR=/home/lead/.tmp`, `lead-claude` start wrapper. | M3, M6, m7 |
-| C5e rex-team | vm-lead: `--autostart=false` on every rex call, team session id kept in lead state, `vm_run` output through a pipe (no `/work` log read), export staging in `/work`, judge route through the judge socket, `collect` lists sensitive paths. | M1 (read), M4, m4, m5 |
+| C5e rex-team | vm-lead: `--autostart=false` on every rex call, team session id kept in lead state, `vm_run` output in a hardened `/work` log read (O_NOFOLLOW, regular file, one link, same filesystem, 1 MiB; not a pipe, review C5 m10), export staging in `/work`, judge route through the judge socket, `collect` lists sensitive paths. | M1 (read), M4, m4, m5 |
 | C5f | Probes for all of the above plus review probe gaps; limits written (M5); Opus review. | M5, m6, m8, m9 |
 
 ### 10.11 C5 results (2026-12-13)
@@ -498,16 +498,17 @@ Limits (review C4 M5, m6, m8, m9), kept on purpose:
   this to the lead uid and two namespaces and logs each request; it stops key
   theft, not misuse. The Mac review (separate jj workspace, `sensitive` list)
   stays the gate.
-- Managed Edit denies do not cover Bash. Each Bash command needs the user's
-  approval in the lead session.
+- Managed Edit denies do not cover Bash. In default mode each Bash command
+  needs the user's approval; in auto mode it may not (review C5 M2).
 - Judges read untrusted review material and can be steered to a wrong verdict.
-  They cannot write lead files or `/work` results that the lead trusts.
+  (C5 M1: judge publish could write any judge path. Fixed in C6, 10.14.)
 - agent can read `/proc/PID/cmdline` of lead and judge (no `hidepid` in the
   container). Do not put secrets in argv.
 - Mac Rex app and OSC 52/OSC 8 from agent panes: not tested (m6).
 - Judge panes live in the judge Rex server; the Mac app shows them only when
   attached to `/run/rex-judge/login-server.sock` (peer:0 maps to judge).
-- 10.2(5) is now built: managed `/etc/claude-code/CLAUDE.md`, root-owned skill.
+- 10.2(5) is now built: managed `/etc/claude-code/CLAUDE.md`, root-owned skill
+  files (the link and the `claude` binary were lead-writable until C6, 10.14).
 
 ### 10.12 Later (backlog)
 
@@ -561,3 +562,39 @@ so agent cannot reach it). No `export` ran in this session. Set it to 0700
 in C6 and find the cause.
 
 Until B1 is fixed: do not run `vm_workspace.py export` in vm-lead mode.
+(Fixed in C6, 10.14. The 0755 came from a lead-side `mkdir` in C4, not from
+an export; C6 resets it at each boot.)
+
+### 10.14 C6: fixes for review C5 (2026-12-13)
+
+User accepted recommendations 1-5. dotfiles: this change; skills: 49dd74d2
+(vendored in `lead-skills`).
+
+| Id | Fix |
+|---|---|
+| B1 | `vm_workspace.py export`: after `mkdtemp`, only fd calls on `/work`: open the staging dir once with O_NOFOLLOW, write through it, `fchmod`, rename by name with `src_dir_fd`/`dst_dir_fd`, then check that dest has the same inode (else error). Test swaps the staging dir for a symlink in `_before_rename`: the target keeps 0700 and gets no files. tmpfiles `z` rules reset `/home/lead`, `/home/judge`, `~/.claude` to 0700 at each boot. |
+| M1 | `publish` takes the path from `WORKER_RESULT_PATH` (set by the pane) and refuses any other `--result`; it writes through an O_NOFOLLOW fd of the result dir. Judge panes run `bash --noprofile --norc` and load only `/etc/profile`, so judge dotfiles do not run. Limit: judges share one uid, so a judge can still write another judge's result file by other means than publish (no Bash for judges; only Read, Grep, Glob and publish). A per-run uid is backlog. |
+| M2 | Managed denies add `~/.claude.json`, `~/.mcp.json`, `**/.mcp.json`, `**/.claude/settings*.json`, `~/.gitconfig`, `~/.jjconfig.toml`, `**/.git/config`, `**/.git/hooks/**`, `**/.jj/repo/config.toml`, `~/.npmrc`. `allowedMcpServers: []`, and `--strict-mcp-config` for the lead and judges. Claude Code is root-owned in `/opt/claude-code` (`sandbox-install-claude`, as root, pinned version) and called by absolute path; `~/.npm-global/bin` is no longer in the lead PATH. `lead-claude` starts in the empty `/home/lead/session`. The skill link is a tmpfiles `L+` rule (put back at each boot). Limit: Bash can still write the denied files. |
+| M3 | No subuid/subgid ranges for agent, lead, judge (`autoSubUidGidRange = false`). nft: after the role chains, Nix builders (gid nixbld) accept, then every other uid >= 1000 drops. Probes: no ranges, `unshare --map-users=auto` fails, `unshare -r curl --noproxy` gets no egress. |
+| M4 | `worker_result.py prepare`: `.runs` through `_runs_dir_fd` (refuses a symlink), run dir with `mkdir` by name under a parent fd, files with O_EXCL, O_NOFOLLOW and `fchmod`. No `copyfile`, no chmod by path. |
+| m1 | `lead-import` reads paths with `-z` and `core.quotePath=false`. Patterns add `*/rex-team/*`, `.agents/*`, `*/.agents/*`, `*/.nvim.lua`, `.lazy.lua`, `*/.mcp.json` (also in `vm_workspace` collect). |
+| m2 | `lead-import` and `lead-seed` remove control characters (ESC, C1, OSC 52, OSC 8) from VM text before it reaches the Mac terminal. |
+| m3 | judge TMPDIR `/home/judge/.tmp` (0700). |
+| m4 | `registry.npmjs.org` removed from `leadHosts` (user approved). The `api.anthropic.com` Files API accepts any API key: an exfil channel for lead and judge that stays (accepted limit). |
+| m5 | Signer log for `lead-bundle` adds repo, seq and refs from the manifest. |
+| m6 | `REX_AUTOSTART=false` in the lead and judge login environment. |
+| m7 | Probes: DNS probe passes only with no reply; plain TCP connects to the other proxy ports tell nft from squid; new probes for subuid, userns, `/opt/claude-code`, MCP policy, judge publish pin, TMPDIRs. IPv6 and `host.orb.internal` probes still pass when there is no route (limit). |
+| m8 | Mac `allowed_signers` has one line (checked in C5). `lead-import` pins the signer fingerprint `SHA256:FCkTj0fn...` and refuses other keys. |
+| m9 | `--strict-mcp-config` on judge panes (M2). |
+| m10 | 10.10 text corrected (hardened log read, not a pipe). |
+
+Results: rex-team tests 136/136, transfer tests 34/34 (in the VM as agent).
+Build and switch clean, no failed units. Probes: lead 79/79, judge 51/51,
+agent 52/52. Live vm-lead `export` of atelier: 97 files, `/home/lead` and
+`~/.claude` stay 0700, no staging dir left. `/opt/claude-code` 2.1.345,
+root-owned, no group/other write.
+
+Open: the user restarts the VM lead (`lead-claude`) so that it uses
+`/opt/claude-code` and the new start folder (a new trust prompt for
+`/home/lead/session`); the user runs `bin/nix-switch` (Mac `lead-import` pin
+and filter); a C6 review by an Opus judge.

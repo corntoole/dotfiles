@@ -58,7 +58,21 @@ let
     export DISABLE_TELEMETRY=1
   '';
 
-  # Start the lead's Claude in its home, with the login environment.
+  # Root-owned Claude Code (sandbox-install-claude, review C5 M2).
+  systemClaude = "/opt/claude-code/bin/claude";
+  leadSession = "/home/lead/session";
+
+  # No subuid/subgid ranges: user namespaces with other uids would leave the
+  # per-uid nft rules (review C5 M3). egress.nix also drops uids >= 1000
+  # that have no role.
+  noSubIds = {
+    autoSubUidGidRange = false;
+    subUidRanges = lib.mkForce [ ];
+    subGidRanges = lib.mkForce [ ];
+  };
+
+  # Start the lead's Claude with the login environment, in an empty folder
+  # (no repo files in cwd), from the root-owned install.
   lead-claude = pkgs.writeShellApplication {
     name = "lead-claude";
     text = ''
@@ -67,7 +81,7 @@ let
         exit 1
       fi
       # shellcheck disable=SC2016
-      exec ${pkgs.bashInteractive}/bin/bash -lc 'cd "$HOME" && exec claude "$@"' lead-claude "$@"
+      exec ${pkgs.bashInteractive}/bin/bash -lc 'cd ${leadSession} && exec ${systemClaude} --strict-mcp-config "$@"' lead-claude "$@"
     '';
   };
 in
@@ -82,7 +96,7 @@ in
     createHome = true;
     # Locked: access only via `orb run -u lead`.
     hashedPassword = "!";
-  };
+  } // noSubIds;
 
   users.groups.judge.gid = judgeUid;
   users.users.judge = {
@@ -94,11 +108,11 @@ in
     createHome = true;
     # "*" (not "!"): the login server refuses a locked account.
     hashedPassword = "*";
-  };
+  } // noSubIds;
 
   # The login server refuses a locked target account ("!"). "*" matches no
   # password, so nobody can log in as agent with a password either.
-  users.users.agent.hashedPassword = "*";
+  users.users.agent = { hashedPassword = "*"; } // noSubIds;
 
   services.rex = {
     loginServer = {
@@ -118,8 +132,20 @@ in
     "d ${judgeSockDir} 0755 root root -"
     "d ${reviewDir} 2750 lead judge -"
     "d ${resultDir} 2750 judge lead -"
-    # Private temp dir for the lead (review C4 M6).
+    # Private temp dirs (review C4 M6, C5 m3).
     "d /home/lead/.tmp 0700 lead lead -"
+    "d /home/judge/.tmp 0700 judge judge -"
+    # Empty start folder for lead-claude (review C5 M2).
+    "d ${leadSession} 0700 lead lead -"
+    # Reset modes at each boot (review C5 B1).
+    "z /home/lead 0700 lead lead -"
+    "z /home/judge 0700 judge judge -"
+    "d /home/lead/.claude 0700 lead lead -"
+    "z /home/lead/.claude 0700 lead lead -"
+    "d /home/lead/.claude/skills 0700 lead lead -"
+    # The skill link is put back at each boot (review C5 M2). The target is
+    # root-owned; Edit on ~/.claude is denied below.
+    "L+ /home/lead/.claude/skills/rex-team - - - - /etc/lead/skills/rex-team"
   ];
   systemd.services.rex-login-server.serviceConfig.ExecStartPost = [
     (sockOwner "rex-lead-sock-owner" leadSock)
@@ -162,8 +188,9 @@ in
   # Per-uid environment: own proxy port, own npm prefix, own Rex sockets.
   environment.extraInit = ''
     if [ "$(id -u)" = ${toString leadUid} ]; then
+      # No ~/.npm-global/bin in PATH: Claude Code comes from ${systemClaude}.
       export NPM_CONFIG_PREFIX=/home/lead/.npm-global
-      export PATH="/home/lead/.npm-global/bin:$PATH"
+      export REX_AUTOSTART=false
       ${proxyEnv 3129}
       export TMPDIR=/home/lead/.tmp CLAUDE_CODE_TMPDIR=/home/lead/.tmp
       export REX_SERVER=unix://${leadSock}
@@ -176,6 +203,8 @@ in
     if [ "$(id -u)" = ${toString judgeUid} ]; then
       export NPM_CONFIG_PREFIX=/home/judge/.npm-global
       export PATH="/home/judge/.npm-global/bin:$PATH"
+      export REX_AUTOSTART=false
+      export TMPDIR=/home/judge/.tmp CLAUDE_CODE_TMPDIR=/home/judge/.tmp
       ${proxyEnv 3130}
     fi
   '';
@@ -185,16 +214,18 @@ in
   environment.etc."claude-code/CLAUDE.md".source = ./lead-CLAUDE.md;
 
   # rex-team skill for the lead, root-owned, from a reviewed copy in this
-  # repo (review C4 M3). Edits in ~/repos/skills do not change it. Link once,
-  # as lead:  ln -sfn /etc/lead/skills/rex-team ~/.claude/skills/rex-team
+  # repo (review C4 M3). Edits in ~/repos/skills do not change it. The link
+  # in ~/.claude/skills comes from tmpfiles (above).
   environment.etc."lead/skills/rex-team".source = ./lead-skills/rex-team;
 
   # Managed Claude Code policy for every Claude in this VM. Root-owned. The VM
   # is the sandbox; this keeps prompts on, allows only managed hooks, and
-  # makes the Edit tools refuse the files that steer the next session. (Bash
-  # can still write them; each Bash command needs the user's approval.)
+  # makes the Edit tools refuse the files that steer the next session, and
+  # allows no MCP servers. Limit: Bash can still write these files, and in
+  # auto mode a Bash command may run without a prompt (review C5 M2).
   environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
     allowManagedHooksOnly = true;
+    allowedMcpServers = [ ];
     permissions = {
       disableBypassPermissionsMode = "disable";
       deny = [
@@ -207,6 +238,17 @@ in
         "Edit(~/.npm-global/**)"
         "Edit(~/.local/**)"
         "Edit(~/.optmem/memo)"
+        "Edit(~/.claude.json)"
+        "Edit(~/.mcp.json)"
+        "Edit(**/.mcp.json)"
+        "Edit(**/.claude/settings.json)"
+        "Edit(**/.claude/settings.local.json)"
+        "Edit(~/.gitconfig)"
+        "Edit(~/.jjconfig.toml)"
+        "Edit(**/.git/config)"
+        "Edit(**/.git/hooks/**)"
+        "Edit(**/.jj/repo/config.toml)"
+        "Edit(~/.npmrc)"
         "Read(~/.claude/.credentials.json)"
         "Read(~/.ssh/**)"
       ];

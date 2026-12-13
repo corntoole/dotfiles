@@ -66,15 +66,27 @@ REF_RE = re.compile(r"^refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 LIMITS = {"manifest": 64 * 1024, "sig": 16 * 1024, "bundle": 1024 * 1024 * 1024}
 SSH_KEYGEN = "/usr/bin/ssh-keygen"
+# The signer key (VM /var/lib/lead-signer/key.pub). A manifest signed by any
+# other key in allowed_signers is refused (review C5 m8). After a key change,
+# update this pin from a reviewed commit.
+PINNED_KEY = "SHA256:FCkTj0fnE/3lxLcJShK/ZDJaF7lYRRGTPvPP7Hlft6Y"
 LOGGER = "/usr/bin/logger"
 # Paths that a Mac process runs or trusts. A match is a warning, not a refusal.
 SENSITIVE = (
     "dot_config/*", "nix_modules/*", "*.nix", "flake.lock", "bin/*", "*/lead-transfer/*",
     ".claude/*", "*/.claude/*", "CLAUDE.md", "*/CLAUDE.md", "AGENTS.md", "*/AGENTS.md",
     ".mcp.json", ".envrc", "*/.envrc", "mise.toml", ".mise.toml", "*/mise.toml", ".nvim.lua",
-    ".gitmodules", ".gitattributes", "*/.gitattributes", "rex-team/*", "*/SKILL.md",
-    "*.sh", "*/hooks/*", ".github/*",
+    ".gitmodules", ".gitattributes", "*/.gitattributes", "rex-team/*", "*/rex-team/*",
+    "*/SKILL.md", "*.sh", "*/hooks/*", ".github/*", "*/.nvim.lua", ".lazy.lua", "*/.lazy.lua",
+    ".agents/*", "*/.agents/*", "*/.mcp.json",
 )
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def clean(text: str) -> str:
+    """Text from the VM, made safe for the Mac terminal: no ESC, no OSC 52 or
+    OSC 8, no C1 controls (review C5 m2). Newlines and tabs stay."""
+    return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
 
 
 class Refused(Exception):
@@ -137,7 +149,7 @@ class OrbSource:
                         p.kill()
                         raise Refused(f"{name} larger than {limit}")
                     out.write(chunk)
-            err = p.stderr.read(4096).decode(errors="replace").strip()
+            err = clean(p.stderr.read(4096).decode(errors="replace").strip())
             if p.wait() != 0:
                 raise Refused(f"cannot read {name} in the VM: {err[:200]}")
         finally:
@@ -258,9 +270,10 @@ def check_manifest(m: object, name: str, repo_name: str, seq: int) -> dict:
 def sensitive_paths(repo_path: Path, commits: list[str], allowed: Path) -> tuple[int, list[str]]:
     if not commits:
         return 0, []
-    out = git(repo_path, "show", "--no-renames", "--name-only", "--format=", "-m", *commits,
-              allowed=allowed).stdout
-    paths = sorted({p for p in out.splitlines() if p})
+    # -z and quotePath=false: real names, not C-quoted ones (review C5 m1).
+    out = git(repo_path, "-c", "core.quotePath=false", "show", "-z", "--no-renames",
+              "--name-only", "--format=", "-m", *commits, allowed=allowed).stdout
+    paths = sorted({p.strip("\n") for p in out.split("\0") if p.strip("\n")})
     hits = [p for p in paths if any(fnmatch.fnmatchcase(p, pat) for pat in SENSITIVE)]
     return len(paths), hits
 
@@ -277,7 +290,7 @@ def move_refs(repo_path: Path, refs: dict, allowed: Path) -> None:
 
 
 def import_bundle(name: str, *, repos: dict, source, allowed: Path,
-                  state_dir: Path, dry_run: bool = False) -> dict:
+                  state_dir: Path, dry_run: bool = False, pinned_key: str | None = None) -> dict:
     record: dict = {"time": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "name": name, "result": "refused", "source": source.label()}
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -304,6 +317,8 @@ def import_bundle(name: str, *, repos: dict, source, allowed: Path,
             source.fetch(f"{name}.bundle", bpath, LIMITS["bundle"])
 
             record["key"] = verify_manifest(mpath, spath, allowed)
+            if pinned_key and record["key"] != pinned_key:
+                raise Refused(f"manifest key {record['key']} is not the pinned signer key")
             try:
                 manifest = json.loads(mpath.read_text())
             except ValueError:
@@ -377,9 +392,10 @@ def main(argv: list[str] | None = None) -> int:
         print("lead-import: git not found", file=sys.stderr)
         return 2
     rec = import_bundle(a.name, repos=REPOS, source=OrbSource(),
-                        allowed=ALLOWED_SIGNERS, state_dir=STATE_DIR, dry_run=a.dry_run)
+                        allowed=ALLOWED_SIGNERS, state_dir=STATE_DIR, dry_run=a.dry_run,
+                        pinned_key=PINNED_KEY)
     if rec["result"] == "refused":
-        print(f"lead-import: REFUSED {a.name}: {rec.get('reason')}", file=sys.stderr)
+        print(f"lead-import: REFUSED {clean(a.name)}: {clean(str(rec.get('reason')))}", file=sys.stderr)
         return 1
     print(f"lead-import: {rec['result']} {a.name} key={rec.get('key')} new_commits={rec.get('new_commits')}")
     for ref, sha in rec.get("refs", {}).items():
@@ -387,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
     hits = rec.get("sensitive") or []
     print(f"  {rec.get('paths', 0)} paths changed, {len(hits)} sensitive")
     for p in hits[:50]:
-        print(f"  SENSITIVE {p}")
+        print(f"  SENSITIVE {clean(p)}")
     if hits:
         print("  Review in a separate jj workspace (jj workspace add --no-colocate), not in the main checkout.")
     return 0

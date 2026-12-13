@@ -110,14 +110,90 @@ class ExportStagingTests(VmLeadBase):
         self.assertFalse([p for p in self.root.iterdir() if p.name.startswith(".rex-team-staging-")])
 
 
+class ExportSwapTests(VmLeadBase):
+    """Review C5 B1: agent swaps the staging dir for a symlink before rename."""
+
+    def test_swapped_staging_does_not_chmod_target(self):
+        src = self.tmp_path / "src"
+        src.mkdir()
+        (src / "a.txt").write_text("a\n")
+        victim = self.tmp_path / "lead-home"
+        victim.mkdir(mode=0o700)
+        os.chmod(victim, 0o700)
+
+        def swap(staging, dest):
+            os.rename(staging, str(staging) + ".real")
+            os.symlink(victim, staging)
+
+        with mock.patch.object(vm_workspace, "list_tracked", lambda s: ["a.txt"]), \
+             mock.patch.object(vm_workspace, "_before_rename", swap):
+            with self.assertRaises(vm_workspace.WorkspaceError):
+                vm_workspace.export(src, "ws2")
+        self.assertEqual(os.stat(victim).st_mode & 0o777, 0o700)
+        self.assertEqual(list(victim.iterdir()), [])
+
+
+class PrepareFdTests(VmLeadBase):
+    def test_symlinked_runs_dir_refused(self):
+        ws = self.root / "ws"
+        ws.mkdir()
+        elsewhere = self.tmp_path / "lead-state"
+        elsewhere.mkdir()
+        os.symlink(elsewhere, self.root / ".runs")
+        with self.assertRaises(OSError):
+            worker_result.prepare("s", ws, sandbox=True)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_prepare_files_and_modes(self):
+        ws = self.root / "ws"
+        ws.mkdir()
+        out = worker_result.prepare("s", ws, sandbox=True)
+        run_dir = Path(out["result_path"]).parent
+        self.assertEqual(os.stat(run_dir).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(run_dir / "worker_result.py").st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(run_dir / "dispatch.json").st_mode & 0o777, 0o600)
+
+
+class PinnedPublishTests(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.run_dir = Path(self.td.name) / "judge-x-0123456789ab"
+        self.run_dir.mkdir()
+        self.result = self.run_dir / "result.md"
+
+    def test_other_path_refused(self):
+        other = Path(self.td.name) / "bash_profile"
+        with mock.patch.dict(os.environ, {"WORKER_RESULT_PATH": str(self.result)}):
+            with self.assertRaises(ValueError):
+                worker_result.publish(str(other), "ready for review", "c", "k")
+        self.assertFalse(other.exists())
+
+    def test_pinned_path_used_without_result_arg(self):
+        with mock.patch.dict(os.environ, {"WORKER_RESULT_PATH": str(self.result)}):
+            worker_result.publish(None, "ready for review", "c", "k")
+        self.assertEqual(worker_result.read_result(self.result)["state"], "ready for review")
+
+    def test_symlinked_result_dir_refused(self):
+        real = Path(self.td.name) / "real"
+        real.mkdir()
+        link = Path(self.td.name) / "judge-y-0123456789ab"
+        os.symlink(real, link)
+        with self.assertRaises(OSError):
+            worker_result.publish(str(link / "result.md"), "ready for review", "c", "k")
+        self.assertEqual(list(real.iterdir()), [])
+
+
 class SensitiveTests(unittest.TestCase):
     def test_sensitive_paths(self):
         got = vm_workspace.sensitive_paths([
             "src/a.py", ".claude/settings.json", "x/.mcp.json", "AGENTS.md", "flake.nix",
             "rex-team/scripts/sandbox.py", "docs/readme.md", "bin/nix-switch", "x/hooks/pre",
+            ".agents/skills/rex-team/scripts/x.py", "a/.nvim.lua",
         ])
         self.assertEqual(got, sorted([".claude/settings.json", "x/.mcp.json", "AGENTS.md", "flake.nix",
-                                      "rex-team/scripts/sandbox.py", "bin/nix-switch", "x/hooks/pre"]))
+                                      "rex-team/scripts/sandbox.py", "bin/nix-switch", "x/hooks/pre",
+                                      ".agents/skills/rex-team/scripts/x.py", "a/.nvim.lua"]))
 
 
 class ResultReadTests(unittest.TestCase):
@@ -179,7 +255,10 @@ class JudgeTests(VmLeadBase):
         self.assertEqual(command[1:4], ["-S", "unix:///run/rex-judge-lead/judge.sock", "split"])
         script = command[-1]
         self.assertIn(f"mkdir -m 2750 {out['run_dir']}", script)
-        self.assertIn("claude -p", script)
+        self.assertIn("/opt/claude-code/bin/claude -p --strict-mcp-config", script)
+        self.assertIn(f"WORKER_RESULT_PATH={out['result_path']}", script)
+        self.assertEqual(command[command.index("--") + 1:command.index("--") + 4],
+                         [sandbox.VM_BASH, "--noprofile", "--norc"])
         self.assertIn("--allowedTools", script)
         self.assertNotIn("Edit", script.split("--allowedTools", 1)[1].split("--", 1)[0])
 
