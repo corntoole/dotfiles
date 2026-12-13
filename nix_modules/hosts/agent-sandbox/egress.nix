@@ -35,6 +35,8 @@ let
     "claude.ai"
     "platform.claude.com"
     "console.anthropic.com"
+    # No npm: to update judge tools, add "registry.npmjs.org" here for one
+    # agent-install-tools run only (user approval), then remove it.
   ];
   roles = [
     { name = "agent"; uid = 501; port = 3128; hosts = agentHosts; }

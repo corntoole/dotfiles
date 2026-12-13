@@ -508,3 +508,17 @@ Limits (review C4 M5, m6, m8, m9), kept on purpose:
 - Judge panes live in the judge Rex server; the Mac app shows them only when
   attached to `/run/rex-judge/login-server.sock` (peer:0 maps to judge).
 - 10.2(5) is now built: managed `/etc/claude-code/CLAUDE.md`, root-owned skill.
+
+### 10.12 Later (backlog)
+
+- **Pi-host judges** (user request, 2026-12-13). Today judges run only as
+  Claude Code (`rex_claude.py --judge`). The rex-team roster wants
+  cross-family judges (`google/gemini-3.7-flash`, `google/gemini-4-carbon`)
+  through Pi. Needed: a `rex_pi.py --judge` route (judge Rex server, review
+  and result dirs, read-only tools, publish only), Pi login as `judge`, and
+  the Pi provider hosts (`radius.pi.dev`, `radius.earendil.com`, maybe
+  `openrouter.ai`) in `judgeHosts`. The hosts are an egress allowlist
+  addition: ask the user first.
+- Judge tool updates: `registry.npmjs.org` is not in `judgeHosts`. Add it
+  for one `agent-install-tools` run only (user approval), then remove it (done
+  this way once, 2026-12-13, option A).
