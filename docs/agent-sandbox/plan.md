@@ -658,3 +658,37 @@ share one uid (backlog: a uid per run); the Files API exfil channel
 Open: the user restarts the VM lead (`lead-claude`; one trust prompt for
 `/var/lib/lead-start`; the old `/home/lead/session` is removed). A C7 review
 by an Opus judge if the user wants one.
+
+### 10.17 Review C7 (Opus, effort high, as judge): PASS
+
+Report: `reviews/c7-opus-high.md`. Judge run as `judge` (uid 1002) through
+`rex_claude.py --judge` from `/etc/lead/skills`, on dotfiles 5ed42886de54
+(diff from 9757b1025f9b) and skills 472ab398bed8 (diff from 49dd74d2e775),
+with plan 10.15, 10.16, the C6 report and a lead `live-state.txt`. No
+blockers.
+
+C6 re-check: FIXED M1, m1, m2, m3, m5. PARTLY FIXED m4 (weak probes, new
+m2-m4).
+
+| Id | Finding | Lead check |
+|---|---|---|
+| M1 | Auto memory for the fixed cwd (`~/.claude/projects/-var-lib-lead-start/memory/`) is lead-writable and `MEMORY.md` loads at each start: Write-only persistent injection. Plausible, not verified. | Real: this lead session has that memory folder in its system prompt, and the folder is lead 0755 (empty now; `-home-lead` and `-home-lead-session` are empty too). I did not test whether `Edit(~/.claude/**)` blocks memory writes, because a test writes a memory. |
+| m1 | PATH filter (`lead.nix:53-59`): no `set -f`; keeps empty, relative and other spellings of HOME (`//home/lead`). | Real (code read). Today the lead PATH has no such entry. |
+| m2 | `/opt` probe (`vm-lead-probe.sh:80`) uses `-xdev` and hides find errors. | Code is real. `findmnt` shows no mount below `/opt` now, so `-xdev` skips nothing today. |
+| m3 | Deny probes (`vm-lead-probe.sh:111-113`) grep 6 of 9 rules; live Write probes are not in the script. | Real. |
+| m4 | `check N [ $? != 0 ] && [ ! -e F ]` (`vm-lead-probe.sh:100,158,165,168`): the second test is outside `check`. | Real: `check` takes only the first test; a failing second test does not count. |
+| m5 | Denylist gaps: `~/.curlrc`, `~/.vimrc`, `~/.vim/**`, `~/.inputrc`, `~/.cargo/config.toml`, `~/.docker/config.json`, `~/.cache/**`. | Real: none in the managed settings. |
+| m6 | Path-string rules: Write through `/proc/self/root/...` or a `/work` symlink may not match. Plausible, not verified. | Not tested. |
+| m7 | `prepare` leaks `parent_fd` on errors (`worker_result.py:59-78`). | Real, nit. |
+| m8 | `_is_judge` fails open on lookup errors (`worker_result.py:121-126`). | Real (code read). A judge uid lookup error is not likely. |
+| m9 | Sensitive list: add `.zed/*`, `.idea/*`, `.helix/*`. | Nit. |
+
+Plan 10.16 claims that the review does not support: "`/opt` probe covers
+the whole tree" (m2), the HOME-deny and judge-publish probes (m3, m4),
+"extraInit removes every `$HOME` entry" (m1), and the judge home audit (not
+in the files; it was a root read).
+
+Next (C8, to agree with the user): turn off auto memory for lead and judge
+(managed setting or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`) and probe it; set a
+fixed root-owned PATH; fix the probes (m2-m4); deny `Edit(~/.*)` and
+`Edit(~/.*/**)`; m6-m9.
