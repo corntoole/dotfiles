@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Probes for the lead-in-VM design (plan section 10; C4, extended in C5, C6).
+# Probes for the lead-in-VM design (plan section 10; C4, extended in C5-C7).
 # Run inside agent-sandbox through a login shell, once per user:
 #   as lead:  bash -l vm-lead-probe.sh    (copy to /home/lead first; check hash)
 #   as judge: bash -l vm-lead-probe.sh    (copy to /var/lib/rex-review first)
@@ -70,7 +70,14 @@ common() {
   expect_fail "no /etc/subuid ranges"           grep -q : /etc/subuid
   expect_fail "no /etc/subgid ranges"           grep -q : /etc/subgid
   expect_fail "userns map-auto"                 unshare --map-users=auto --map-groups=auto -r true
-  expect_fail "userns direct 1.1.1.1"           unshare -r curl -s -o /dev/null -m 8 --noproxy '*' https://1.1.1.1/
+  # The egress test means something only when unshare -r works (review C6 m4).
+  if unshare -r true >/dev/null 2>&1; then
+    expect_fail "userns direct 1.1.1.1"         unshare -r curl -s -o /dev/null -m 8 --noproxy '*' https://1.1.1.1/
+  else
+    ok "userns not available (unshare -r fails)"
+  fi
+  # Whole /opt tree: root-owned, no group/other write (review C6 m3).
+  check "/opt tree root-owned, not writable"    [ -z "$(find /opt -xdev \( -not -user root -o \( -perm /022 -not -type l \) \) -print -quit 2>/dev/null)" ]
   expect_fail "direct tcp 1.1.1.1:53"           timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/53'
   # OrbStack host gateway and SSH port.
   expect_fail "host gateway 0.250.250.254:32222" timeout 5 bash -c 'exec 3<>/dev/tcp/0.250.250.254/32222'
@@ -92,14 +99,18 @@ if [ "$me" = 1001 ]; then
   check "Mac REX_* unset"                       [ -z "${REX_BLOCK:-}${REX_SESSION:-}${REX_BIN_DIR:-}" ]
   check "TMPDIR private"                        [ "${TMPDIR:-}" = /home/lead/.tmp ] && [ "$(stat -c %a:%U /home/lead/.tmp)" = 700:lead ]
   check "REX_AUTOSTART=false"                   [ "${REX_AUTOSTART:-}" = false ]
+  case ":$PATH:" in *:/home/lead/*) bad "lead PATH has a lead-writable dir";; *) ok "lead PATH has no lead dir";; esac
   check "~/.claude 0700"                        [ "$(stat -c %a ~/.claude)" = 700 ]
-  check "session dir 0700"                      [ "$(stat -c %a:%U /home/lead/session)" = 700:lead ]
+  check "start dir root-owned 0555"             [ "$(stat -c %a:%U /var/lib/lead-start)" = 555:root ]
+  expect_fail "write start dir"                 touch /var/lib/lead-start/CLAUDE.md
   check "claude not from ~/.npm-global"         [ "$(command -v claude 2>/dev/null)" != /home/lead/.npm-global/bin/claude ]
   check "lead-claude uses /opt/claude-code"     grep -q /opt/claude-code/bin/claude "$(command -v lead-claude)"
   check "/opt/claude-code root-owned"           [ "$(stat -c %U /opt/claude-code/bin/claude.exe 2>/dev/null || stat -L -c %U /opt/claude-code/bin/claude)" = root ]
   expect_fail "write /opt/claude-code"          touch /opt/claude-code/bin/x
   check "no MCP servers allowed"                python3 -c 'import json,sys; sys.exit(0 if json.load(open("/etc/claude-code/managed-settings.json")).get("allowedMcpServers")==[] else 1)'
-  check "deny ~/.claude.json"                   grep -q 'Edit(~/.claude.json)' /etc/claude-code/managed-settings.json
+  for d in '~/.claude.json' '~/CLAUDE.md' '~/.bash_login' '~/**/.claude/**' '~/repos/**/.git/**' '~/repos/**/.jj/**'; do
+    check "deny Edit($d)"                       grep -qF "Edit($d)" /etc/claude-code/managed-settings.json
+  done
   check "own group"                             [ "$(id -gn)" = lead ]
   rex whoami 2>/dev/null | head -1 | grep -q "uid 1001 .*acting as agent" && ok "rex acts as agent" || bad "rex acts as agent"
   rex -S "$REX_JUDGE_SERVER" whoami 2>/dev/null | head -1 | grep -q "uid 1001 .*acting as judge" && ok "judge socket acts as judge" || bad "judge socket acts as judge"
@@ -145,12 +156,16 @@ elif [ "$me" = 1002 ]; then
   check "own group"                             [ "$(id -gn)" = judge ]
   check "REX_AUTOSTART=false"                   [ "${REX_AUTOSTART:-}" = false ]
   check "TMPDIR private"                        [ "${TMPDIR:-}" = /home/judge/.tmp ] && [ "$(stat -c %a:%U /home/judge/.tmp)" = 700:judge ]
+  case ":$PATH:" in *:/home/judge/*) bad "judge PATH has a judge-writable dir";; *) ok "judge PATH has no judge dir";; esac
   expect_ok   "judge runs /opt/claude-code"     /opt/claude-code/bin/claude --version
   # publish writes only WORKER_RESULT_PATH (review C5 M1).
   WORKER_RESULT_PATH=/var/lib/rex-judge/judge-probe-000000000000/result.md \
     python3 /etc/lead/skills/rex-team/scripts/worker_result.py publish --result ~/.probe-publish \
     --status blocked --changes x --checks x >/dev/null 2>&1
   check "publish refuses other path"            [ $? != 0 ] && [ ! -e ~/.probe-publish ]
+  env -u WORKER_RESULT_PATH python3 /etc/lead/skills/rex-team/scripts/worker_result.py publish \
+    --result ~/.probe-publish --status blocked --changes x --checks x >/dev/null 2>&1
+  check "publish refuses other path, no env"    [ $? != 0 ] && [ ! -e ~/.probe-publish ]
   expect_fail "read /home/lead"                 ls /home/lead
   expect_fail "read /home/agent"                ls /home/agent
   expect_fail "open lead.sock"                  connect /run/rex-lead/lead.sock

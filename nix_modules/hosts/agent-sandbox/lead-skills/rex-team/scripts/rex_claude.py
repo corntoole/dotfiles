@@ -25,11 +25,11 @@ READ_ONLY_ALLOW = [
 ]
 
 
-def build_settings(result_path, worker_result_path, read_only):
+def build_settings(result_path, worker_result_path, read_only, python="python3"):
     """Return the --settings JSON object for the Claude worker pane."""
     additional = [str(Path(result_path).expanduser().resolve().parent)]
     # -I: ignore PYTHON* env and the script dir on sys.path (no planted modules).
-    allow = [f"Bash(python3 -I {Path(worker_result_path).resolve()} publish:*)"]
+    allow = [f"Bash({python} -I {Path(worker_result_path).resolve()} publish:*)"]
     if read_only:
         allow.extend(READ_ONLY_ALLOW)
     return {"permissions": {"additionalDirectories": additional, "allow": allow}}
@@ -70,6 +70,10 @@ JUDGE_TOOLS = ["Read", "Grep", "Glob"]
 # Root-owned Claude Code in the VM (sandbox-install-claude); never the
 # judge-writable ~/.npm-global copy (review C5 M2).
 SYSTEM_CLAUDE = "/opt/claude-code/bin/claude"
+# Judge panes call system tools by absolute path: judge PATH entries are not
+# trusted (review C6 m2).
+SYSTEM_BIN = "/run/current-system/sw/bin"
+JUDGE_PYTHON = f"{SYSTEM_BIN}/python3"
 
 
 def judge_pane(model, effort, result, prompt, workspace, publisher):
@@ -80,9 +84,10 @@ def judge_pane(model, effort, result, prompt, workspace, publisher):
 
     Review C5 M1/m9: bash runs with --noprofile --norc and loads only the
     root-owned /etc/profile, so judge-writable dotfiles never run; publish
-    may write only WORKER_RESULT_PATH; no MCP servers (--strict-mcp-config)."""
+    may write only WORKER_RESULT_PATH; no MCP servers (--strict-mcp-config).
+    Review C6 m2: mkdir and the publish python3 by absolute path."""
     run_dir = Path(result).parent
-    settings = build_settings(result, publisher, read_only=False)
+    settings = build_settings(result, publisher, read_only=False, python=JUDGE_PYTHON)
     rule = settings["permissions"]["allow"][0]
     argv = ["/usr/bin/env", f"GIT_CEILING_DIRECTORIES={Path(workspace).parent}",
             f"WORKER_RESULT_PATH={result}",
@@ -91,7 +96,7 @@ def judge_pane(model, effort, result, prompt, workspace, publisher):
             "--settings", json.dumps(settings),
             "--allowedTools", ",".join([*JUDGE_TOOLS, rule]),
             "--", prompt]
-    script = (f". /etc/profile && umask 027 && mkdir -m 2750 {shlex.quote(str(run_dir))} && "
+    script = (f". /etc/profile && umask 027 && {SYSTEM_BIN}/mkdir -m 2750 {shlex.quote(str(run_dir))} && "
               f"cd {shlex.quote(str(workspace))} && exec {shlex.join(argv)}")
     return [sandbox.VM_BASH, "--noprofile", "--norc", "-c", script]
 

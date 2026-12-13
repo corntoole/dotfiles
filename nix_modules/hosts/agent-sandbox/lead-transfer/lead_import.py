@@ -78,7 +78,8 @@ SENSITIVE = (
     ".mcp.json", ".envrc", "*/.envrc", "mise.toml", ".mise.toml", "*/mise.toml", ".nvim.lua",
     ".gitmodules", ".gitattributes", "*/.gitattributes", "rex-team/*", "*/rex-team/*",
     "*/SKILL.md", "*.sh", "*/hooks/*", ".github/*", "*/.nvim.lua", ".lazy.lua", "*/.lazy.lua",
-    ".agents/*", "*/.agents/*", "*/.mcp.json",
+    ".agents/*", "*/.agents/*", "*/.mcp.json", "SKILL.md", "hooks/*", ".vscode/*",
+    "*/.vscode/*", ".pre-commit-config.yaml",
 )
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 

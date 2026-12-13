@@ -1,5 +1,5 @@
 Vendored copy of skills/rex-team for the VM lead (installed root-owned at
 /etc/lead/skills/rex-team, review C4 M3). Source: skills commit
-49dd74d2e775ffd86ec14eb2cce37878bdc02fe6 (bookmark feat-sandboxing).
+472ab398bed8afd54d93103e14a87e0041736e29 (bookmark feat-sandboxing).
 Update only from a reviewed skills commit:
   rsync -a --delete --exclude __pycache__ SKILLS/rex-team/ lead-skills/rex-team/

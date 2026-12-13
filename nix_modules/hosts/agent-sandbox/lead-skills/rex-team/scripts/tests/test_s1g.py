@@ -184,6 +184,30 @@ class PinnedPublishTests(unittest.TestCase):
         self.assertEqual(list(real.iterdir()), [])
 
 
+class JudgePublishTests(unittest.TestCase):
+    """Review C6 m2: as judge, publish refuses other paths even with no env."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+
+    def test_judge_without_env_refused(self):
+        target = Path(self.td.name) / "bash_profile"
+        env = {k: v for k, v in os.environ.items() if k != "WORKER_RESULT_PATH"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(worker_result, "_is_judge", lambda: True):
+            with self.assertRaises(ValueError):
+                worker_result.publish(str(target), "ready for review", "c", "k")
+        self.assertFalse(target.exists())
+
+    def test_judge_result_pattern(self):
+        ok = "/var/lib/rex-judge/judge-c6-review-05247d77eabc/result.md"
+        self.assertTrue(worker_result.JUDGE_RESULT_RE.match(ok))
+        for bad in ("/var/lib/rex-judge/judge-x-05247d77eabc/../../../home/judge/.bashrc",
+                    "/home/judge/.bash_profile", ok + ".x"):
+            self.assertFalse(worker_result.JUDGE_RESULT_RE.match(bad), bad)
+
+
 class SensitiveTests(unittest.TestCase):
     def test_sensitive_paths(self):
         got = vm_workspace.sensitive_paths([
@@ -256,6 +280,8 @@ class JudgeTests(VmLeadBase):
         script = command[-1]
         self.assertIn(f"mkdir -m 2750 {out['run_dir']}", script)
         self.assertIn("/opt/claude-code/bin/claude -p --strict-mcp-config", script)
+        self.assertIn("/run/current-system/sw/bin/mkdir -m 2750", script)
+        self.assertIn("Bash(/run/current-system/sw/bin/python3 -I ", script)
         self.assertIn(f"WORKER_RESULT_PATH={out['result_path']}", script)
         self.assertEqual(command[command.index("--") + 1:command.index("--") + 4],
                          [sandbox.VM_BASH, "--noprofile", "--norc"])

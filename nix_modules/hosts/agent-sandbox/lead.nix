@@ -47,6 +47,17 @@ let
     ${pkgs.coreutils}/bin/chmod 0600 ${sock}
   '';
 
+  # Drop PATH entries under HOME (~/.nix-profile/bin and the like): they
+  # are user-writable and come before /run/current-system/sw/bin
+  # (review C6 m2).
+  stripHomePath = ''
+    _p=; _ifs=$IFS; IFS=:
+    for _d in $PATH; do
+      case "$_d" in "$HOME"|"$HOME"/*) ;; *) _p="''${_p:+$_p:}$_d" ;; esac
+    done
+    IFS=$_ifs; PATH=$_p; export PATH; unset _p _d _ifs
+  '';
+
   proxyEnv = port: ''
     export http_proxy=http://127.0.0.1:${toString port} https_proxy=http://127.0.0.1:${toString port}
     export HTTP_PROXY=http://127.0.0.1:${toString port} HTTPS_PROXY=http://127.0.0.1:${toString port}
@@ -60,7 +71,11 @@ let
 
   # Root-owned Claude Code (sandbox-install-claude, review C5 M2).
   systemClaude = "/opt/claude-code/bin/claude";
-  leadSession = "/home/lead/session";
+  # Start folder for lead-claude: root-owned and read-only, outside the lead
+  # home (lead could rename a folder in its own home). Claude loads
+  # CLAUDE.md and .claude/ from the cwd and its parents, so none of these may
+  # be lead-writable (review C6 M1).
+  leadSession = "/var/lib/lead-start";
 
   # No subuid/subgid ranges: user namespaces with other uids would leave the
   # per-uid nft rules (review C5 M3). egress.nix also drops uids >= 1000
@@ -135,8 +150,10 @@ in
     # Private temp dirs (review C4 M6, C5 m3).
     "d /home/lead/.tmp 0700 lead lead -"
     "d /home/judge/.tmp 0700 judge judge -"
-    # Empty start folder for lead-claude (review C5 M2).
-    "d ${leadSession} 0700 lead lead -"
+    # Empty, root-owned start folder for lead-claude (review C5 M2, C6 M1).
+    "d ${leadSession} 0555 root root -"
+    # /opt holds /opt/claude-code and orbstack-guest (sourced by /etc/profile).
+    "d /opt 0755 root root -"
     # Reset modes at each boot (review C5 B1).
     "z /home/lead 0700 lead lead -"
     "z /home/judge 0700 judge judge -"
@@ -190,6 +207,7 @@ in
     if [ "$(id -u)" = ${toString leadUid} ]; then
       # No ~/.npm-global/bin in PATH: Claude Code comes from ${systemClaude}.
       export NPM_CONFIG_PREFIX=/home/lead/.npm-global
+      ${stripHomePath}
       export REX_AUTOSTART=false
       ${proxyEnv 3129}
       export TMPDIR=/home/lead/.tmp CLAUDE_CODE_TMPDIR=/home/lead/.tmp
@@ -202,7 +220,8 @@ in
     fi
     if [ "$(id -u)" = ${toString judgeUid} ]; then
       export NPM_CONFIG_PREFIX=/home/judge/.npm-global
-      export PATH="/home/judge/.npm-global/bin:$PATH"
+      # No ~/.npm-global/bin in PATH (review C6 m2): judge-writable.
+      ${stripHomePath}
       export REX_AUTOSTART=false
       export TMPDIR=/home/judge/.tmp CLAUDE_CODE_TMPDIR=/home/judge/.tmp
       ${proxyEnv 3130}
@@ -249,6 +268,17 @@ in
         "Edit(**/.git/hooks/**)"
         "Edit(**/.jj/repo/config.toml)"
         "Edit(~/.npmrc)"
+        # Anchored to HOME: "**/" rules are relative to the cwd, which is now
+        # outside HOME (review C6 M1).
+        "Edit(~/CLAUDE.md)"
+        "Edit(~/CLAUDE.local.md)"
+        "Edit(~/.bash_login)"
+        "Edit(~/.bash_logout)"
+        "Edit(~/**/.claude/**)"
+        "Edit(~/**/.mcp.json)"
+        "Edit(~/**/CLAUDE.local.md)"
+        "Edit(~/repos/**/.git/**)"
+        "Edit(~/repos/**/.jj/**)"
         "Read(~/.claude/.credentials.json)"
         "Read(~/.ssh/**)"
       ];

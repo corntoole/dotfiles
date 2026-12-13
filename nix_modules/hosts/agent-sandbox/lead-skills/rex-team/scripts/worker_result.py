@@ -49,23 +49,29 @@ def prepare(slice_name, workspace, parent=None, sandbox=False, reason=None):
             "worker_result.py prepare", reason,
             {"slice": slice_name, "workspace": str(workspace)},
         )
+    parent_fd = None
     if sandbox:
         parent = parent or os.environ.get("REX_TEAM_RUNS_DIR")
         if not parent:
+            # Keep the fd that _runs_dir_fd opened (O_NOFOLLOW): the path is
+            # not resolved again, so a later swap of .runs is not followed
+            # (review C6 m1).
+            parent_fd = sandbox_paths._runs_dir_fd()[0]
             parent = sandbox_paths.host_root() / ".runs"
-            os.close(sandbox_paths._runs_dir_fd()[0])  # creates it; refuses a symlink
         sandbox_paths.to_vm_path(parent)  # ValueError when outside the host root
         sandbox_paths.to_vm_path(workspace)
     else:
         parent = parent or os.environ.get("REX_TEAM_RUNS_DIR") or tempfile.gettempdir()
-    parent = Path(parent).expanduser().resolve(strict=True)
-    if not parent.is_dir():
-        raise ValueError("result parent must be a directory")
-    _outside_workspace(parent, workspace)
+    if parent_fd is None:
+        parent = Path(parent).expanduser().resolve(strict=True)
+        if not parent.is_dir():
+            raise ValueError("result parent must be a directory")
+    _outside_workspace(Path(parent), workspace)
 
     # The parent may be agent-writable (/work/.runs): only fd calls below it,
     # O_EXCL | O_NOFOLLOW, fchmod (review C5 M4).
-    parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    if parent_fd is None:
+        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     name = f"worker-result-{secrets.token_hex(6)}"
     os.mkdir(name, 0o700, dir_fd=parent_fd)
     run_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
@@ -107,6 +113,17 @@ def _write_new(dir_fd, name, data, mode):
 
 
 JUDGE_NAME_RE = re.compile(r"^judge-[a-z0-9][a-z0-9-]{0,47}-[0-9a-f]{12}$")
+JUDGE_RESULT_RE = re.compile(
+    r"^/var/lib/rex-judge/judge-[a-z0-9][a-z0-9-]{0,47}-[0-9a-f]{12}/result\.md$")
+JUDGE_USER = "judge"
+
+
+def _is_judge():
+    try:
+        import pwd
+        return pwd.getpwuid(os.getuid()).pw_name == JUDGE_USER
+    except (ImportError, KeyError):
+        return False
 
 
 def prepare_judge(slice_name, workspace):
@@ -151,6 +168,7 @@ def publish(result_path, status, changes, checks):
     a --result for any other path is refused (review C5 M1). The write goes
     through an O_NOFOLLOW fd of the result's directory, never by path."""
     pinned = os.environ.get(RESULT_ENV, "").strip()
+    judge = _is_judge()
     if pinned:
         if result_path and Path(result_path) != Path(pinned):
             raise ValueError(f"--result must be {pinned} (set by the pane)")
@@ -162,6 +180,9 @@ def publish(result_path, status, changes, checks):
         raise ValueError("result path must be absolute")
     if pinned and result_path.name != "result.md":
         raise ValueError("pinned result path must end in result.md")
+    if judge and not JUDGE_RESULT_RE.match(str(result_path)):
+        # Also with no WORKER_RESULT_PATH (review C6 m2).
+        raise ValueError("as judge, publish writes only RESULT_DIR/judge-NAME/result.md")
     if status not in STATUSES:
         raise ValueError(f"status must be one of: {', '.join(STATUSES)}")
     if not changes.strip() or not checks.strip():
