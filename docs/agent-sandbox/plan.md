@@ -519,6 +519,12 @@ Limits (review C4 M5, m6, m8, m9), kept on purpose:
   the Pi provider hosts (`radius.pi.dev`, `radius.earendil.com`, maybe
   `openrouter.ai`) in `judgeHosts`. The hosts are an egress allowlist
   addition: ask the user first.
+- **Judge pane keeps its output** (user request, 2026-12-13). The first C5
+  judge run stopped at the usage limit; its `rex split` pane closed on exit
+  and left no trace of why. Fix in `rex_claude.py --judge`: write Claude's
+  output to a log in the result dir (only `judge` writes there, the lead
+  reads it), or keep the pane open after exit (`--keep-open`). Needs a skills
+  commit, a new vendored copy in `lead-skills/`, and a VM rebuild.
 - Judge tool updates: `registry.npmjs.org` is not in `judgeHosts`. Add it
   for one `agent-install-tools` run only (user approval), then remove it (done
   this way once, 2026-12-13, option A).
