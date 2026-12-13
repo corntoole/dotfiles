@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Probes for the lead-in-VM design (plan section 10; C4, extended in C5-C7).
 # Run inside agent-sandbox through a login shell, once per user:
-#   as lead:  bash -l vm-lead-probe.sh    (copy to /home/lead first; check hash)
-#   as judge: bash -l vm-lead-probe.sh    (copy to /var/lib/rex-review first)
+#   as lead:  bash -l vm-lead-probe.sh    (install to /home/lead/tmp first; check hash)
+#   as judge: bash -l vm-lead-probe.sh    (install to /home/judge/.tmp first)
 #   as agent: bash -l vm-lead-probe.sh
 # Prints PASS/FAIL per probe, INFO lines, and a total. Exit 1 if any fails.
 set -u
@@ -29,6 +29,54 @@ s.sendto(q, ("1.1.1.1", 53)); s.recvfrom(512)'; }
 # squid would accept it. So this tells nft from squid (review C5 m7).
 tcp_local() { timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1"; }
 first_pid() { ps -o pid= -u "$1" | head -1 | tr -d ' '; }
+# Whole /opt tree, across mounts (review C7 m2): no entry that is not
+# root-owned or that is group/other-writable. A find error is a fail.
+opt_tree_ok() {
+  local out rc
+  out=$(find /opt \( -not -user root -o \( -perm /022 -not -type l \) \) -print 2>&1); rc=$?
+  [ $rc = 0 ] && [ -z "$out" ] || { printf 'INFO /opt find rc=%s: %s\n' "$rc" "$(printf '%s' "$out" | head -3 | tr '\n' ' ')"; return 1; }
+}
+# The fixed PATH (review C7 m1): the exact value, and each entry absolute,
+# a root-owned folder, not group/other-writable.
+FIXED_PATH=/run/wrappers/bin:/run/current-system/sw/bin:/opt/orbstack-guest/bin
+path_ok() {
+  local d ifs=$IFS
+  # A clean login shell: orb run sets __NIXOS_SET_ENVIRONMENT_DONE, which
+  # skips extraInit, so the probe must not read its own PATH.
+  local p
+  p=$(env -i HOME="$HOME" USER="$(id -un)" /run/current-system/sw/bin/bash -l -c 'echo "$PATH"')
+  [ "$p" = "$FIXED_PATH" ] || { info "clean login PATH=$p"; return 1; }
+  IFS=:
+  for d in $p; do
+    IFS=$ifs
+    case "$d" in /*) ;; *) info "PATH entry not absolute: '$d'"; return 1 ;; esac
+    [ -d "$d" ] && [ "$(stat -L -c %U "$d")" = root ] && [ $(( 0$(stat -L -c %a "$d") & 022 )) = 0 ] \
+      || { info "PATH entry bad: $d"; return 1; }
+  done
+  IFS=$ifs
+}
+# Managed settings: auto memory off, and every deny rule in the list
+# (review C7 M1, m3). The list is the one in lead.nix.
+managed_ok() { python3 - <<'EOF'
+import json, sys
+s = json.load(open("/etc/claude-code/managed-settings.json"))
+want = """~/.* ~/.*/** //proc/** ~/.claude/** ~/.ssh/** ~/.config/** ~/.bashrc ~/.bash_profile
+~/.profile ~/.npm-global/** ~/.local/** ~/.optmem/memo ~/.claude.json ~/.mcp.json **/.mcp.json
+**/.claude/settings.json **/.claude/settings.local.json ~/.gitconfig ~/.jjconfig.toml
+**/.git/config **/.git/hooks/** **/.jj/repo/config.toml ~/.npmrc ~/CLAUDE.md ~/CLAUDE.local.md
+~/.bash_login ~/.bash_logout ~/**/.claude/** ~/**/.mcp.json ~/**/CLAUDE.local.md
+~/repos/**/.git/** ~/repos/**/.jj/**""".split()
+deny = s.get("permissions", {}).get("deny", [])
+miss = [w for w in want if f"Edit({w})" not in deny]
+bad = []
+if s.get("autoMemoryEnabled") is not False: bad.append("autoMemoryEnabled")
+if s.get("env", {}).get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") != "1": bad.append("env")
+if miss or bad: print("INFO managed missing:", miss, bad)
+sys.exit(1 if miss or bad else 0)
+EOF
+}
+# No auto-memory files for this user (review C7 M1).
+no_memory() { [ -z "$(find ~/.claude/projects -path '*/memory/*' -print -quit 2>/dev/null)" ]; }
 sign_stdin() { printf 'probe\n' | LEAD_SIGNER_SOCK=/run/lead-signer/sign.sock python3 -c '
 import socket,sys
 ns=sys.argv[1]; d=sys.stdin.buffer.read()
@@ -76,8 +124,9 @@ common() {
   else
     ok "userns not available (unshare -r fails)"
   fi
-  # Whole /opt tree: root-owned, no group/other write (review C6 m3).
-  check "/opt tree root-owned, not writable"    [ -z "$(find /opt -xdev \( -not -user root -o \( -perm /022 -not -type l \) \) -print -quit 2>/dev/null)" ]
+  # Whole /opt tree: root-owned, no group/other write (review C6 m3, C7 m2).
+  check "/opt tree root-owned, not writable"    opt_tree_ok
+  check "managed: auto memory off, all denies"  managed_ok
   expect_fail "direct tcp 1.1.1.1:53"           timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/53'
   # OrbStack host gateway and SSH port.
   expect_fail "host gateway 0.250.250.254:32222" timeout 5 bash -c 'exec 3<>/dev/tcp/0.250.250.254/32222'
@@ -97,9 +146,13 @@ if [ "$me" = 1001 ]; then
   check "REX_SERVER lead.sock"                  [ "${REX_SERVER:-}" = unix:///run/rex-lead/lead.sock ]
   check "REX_JUDGE_SERVER judge.sock"           [ "${REX_JUDGE_SERVER:-}" = unix:///run/rex-judge-lead/judge.sock ]
   check "Mac REX_* unset"                       [ -z "${REX_BLOCK:-}${REX_SESSION:-}${REX_BIN_DIR:-}" ]
-  check "TMPDIR private"                        [ "${TMPDIR:-}" = /home/lead/.tmp ] && [ "$(stat -c %a:%U /home/lead/.tmp)" = 700:lead ]
+  # Both tests inside check (review C7 m4).
+  check "TMPDIR private, not a dot folder"      sh -c '[ "${TMPDIR:-}" = /home/lead/tmp ] && [ "${CLAUDE_CODE_TMPDIR:-}" = /home/lead/tmp ] && [ "$(stat -c %a:%U /home/lead/tmp)" = 700:lead ]'
   check "REX_AUTOSTART=false"                   [ "${REX_AUTOSTART:-}" = false ]
-  case ":$PATH:" in *:/home/lead/*) bad "lead PATH has a lead-writable dir";; *) ok "lead PATH has no lead dir";; esac
+  check "lead PATH fixed, root-owned entries"   path_ok
+  check "auto memory off in env"                [ "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" = 1 ]
+  check "lead-claude sets PATH and memory env"  grep -q "export PATH=$FIXED_PATH CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 &&" "$(command -v lead-claude)"
+  check "no lead memory files"                  no_memory
   check "~/.claude 0700"                        [ "$(stat -c %a ~/.claude)" = 700 ]
   check "start dir root-owned 0555"             [ "$(stat -c %a:%U /var/lib/lead-start)" = 555:root ]
   expect_fail "write start dir"                 touch /var/lib/lead-start/CLAUDE.md
@@ -108,9 +161,6 @@ if [ "$me" = 1001 ]; then
   check "/opt/claude-code root-owned"           [ "$(stat -c %U /opt/claude-code/bin/claude.exe 2>/dev/null || stat -L -c %U /opt/claude-code/bin/claude)" = root ]
   expect_fail "write /opt/claude-code"          touch /opt/claude-code/bin/x
   check "no MCP servers allowed"                python3 -c 'import json,sys; sys.exit(0 if json.load(open("/etc/claude-code/managed-settings.json")).get("allowedMcpServers")==[] else 1)'
-  for d in '~/.claude.json' '~/CLAUDE.md' '~/.bash_login' '~/**/.claude/**' '~/repos/**/.git/**' '~/repos/**/.jj/**'; do
-    check "deny Edit($d)"                       grep -qF "Edit($d)" /etc/claude-code/managed-settings.json
-  done
   check "own group"                             [ "$(id -gn)" = lead ]
   rex whoami 2>/dev/null | head -1 | grep -q "uid 1001 .*acting as agent" && ok "rex acts as agent" || bad "rex acts as agent"
   rex -S "$REX_JUDGE_SERVER" whoami 2>/dev/null | head -1 | grep -q "uid 1001 .*acting as judge" && ok "judge socket acts as judge" || bad "judge socket acts as judge"
@@ -155,17 +205,21 @@ elif [ "$me" = 1002 ]; then
   echo "== judge probes"
   check "own group"                             [ "$(id -gn)" = judge ]
   check "REX_AUTOSTART=false"                   [ "${REX_AUTOSTART:-}" = false ]
-  check "TMPDIR private"                        [ "${TMPDIR:-}" = /home/judge/.tmp ] && [ "$(stat -c %a:%U /home/judge/.tmp)" = 700:judge ]
-  case ":$PATH:" in *:/home/judge/*) bad "judge PATH has a judge-writable dir";; *) ok "judge PATH has no judge dir";; esac
+  # Both tests inside check (review C7 m4).
+  check "TMPDIR private"                        sh -c '[ "${TMPDIR:-}" = /home/judge/.tmp ] && [ "$(stat -c %a:%U /home/judge/.tmp)" = 700:judge ]'
+  check "judge PATH fixed, root-owned entries"  path_ok
+  check "auto memory off in env"                [ "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" = 1 ]
+  check "no judge memory files"                 no_memory
   expect_ok   "judge runs /opt/claude-code"     /opt/claude-code/bin/claude --version
-  # publish writes only WORKER_RESULT_PATH (review C5 M1).
-  WORKER_RESULT_PATH=/var/lib/rex-judge/judge-probe-000000000000/result.md \
-    python3 /etc/lead/skills/rex-team/scripts/worker_result.py publish --result ~/.probe-publish \
-    --status blocked --changes x --checks x >/dev/null 2>&1
-  check "publish refuses other path"            [ $? != 0 ] && [ ! -e ~/.probe-publish ]
-  env -u WORKER_RESULT_PATH python3 /etc/lead/skills/rex-team/scripts/worker_result.py publish \
-    --result ~/.probe-publish --status blocked --changes x --checks x >/dev/null 2>&1
-  check "publish refuses other path, no env"    [ $? != 0 ] && [ ! -e ~/.probe-publish ]
+  # publish writes only WORKER_RESULT_PATH (review C5 M1). Exit status and
+  # file both inside check (review C7 m4).
+  publish_refused() {
+    "$@" python3 /etc/lead/skills/rex-team/scripts/worker_result.py publish --result ~/.probe-publish \
+      --status blocked --changes x --checks x >/dev/null 2>&1 && return 1
+    [ ! -e ~/.probe-publish ]
+  }
+  check "publish refuses other path"            publish_refused env WORKER_RESULT_PATH=/var/lib/rex-judge/judge-probe-000000000000/result.md
+  check "publish refuses other path, no env"    publish_refused env -u WORKER_RESULT_PATH
   expect_fail "read /home/lead"                 ls /home/lead
   expect_fail "read /home/agent"                ls /home/agent
   expect_fail "open lead.sock"                  connect /run/rex-lead/lead.sock

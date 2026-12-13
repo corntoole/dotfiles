@@ -636,9 +636,9 @@ review-c6@lead), skills 472ab398 (vendored in `lead-skills`).
 |---|---|
 | M1 | `lead-claude` starts in `/var/lib/lead-start` (tmpfiles, root 0555), not in a folder under `/home/lead`: lead owns its home, so it could rename a root-owned folder there and put its own in place. The cwd and its parents (`/var/lib`, `/var`, `/`) are root-owned, so Claude finds no lead-writable `CLAUDE.md` or `.claude/` there. Managed Edit denies anchored to HOME: `~/CLAUDE.md`, `~/CLAUDE.local.md`, `~/.bash_login`, `~/.bash_logout`, `~/**/.claude/**`, `~/**/.mcp.json`, `~/**/CLAUDE.local.md`, `~/repos/**/.git/**`, `~/repos/**/.jj/**` (the cwd-relative `**/` rules stay too). |
 | m1 | `prepare` keeps the O_NOFOLLOW fd from `_runs_dir_fd` as the parent fd; the `.runs` path is not resolved again. |
-| m2 | Judge pane calls `/run/current-system/sw/bin/mkdir` and `/run/current-system/sw/bin/python3` (publish rule and command). As user `judge`, `publish` refuses any path other than `/var/lib/rex-judge/judge-NAME/result.md`, also with no `WORKER_RESULT_PATH`. `~/.npm-global/bin` is out of the judge PATH, and `extraInit` removes every `$HOME` entry from the lead and judge PATH (the NixOS default puts `~/.nix-profile/bin` and `~/.local/state/nix/profile/bin` before `/run/current-system/sw/bin`). Judge home audit (as root, read-only): no shell startup files, `settings.json` only sets the theme, no MCP servers, skills, agents or commands, only built-in plugins. |
+| m2 | Judge pane calls `/run/current-system/sw/bin/mkdir` and `/run/current-system/sw/bin/python3` (publish rule and command). As user `judge`, `publish` refuses any path other than `/var/lib/rex-judge/judge-NAME/result.md`, also with no `WORKER_RESULT_PATH`. `~/.npm-global/bin` is out of the judge PATH, and `extraInit` removes the `$HOME` entries from the lead and judge PATH (the NixOS default puts `~/.nix-profile/bin` and `~/.local/state/nix/profile/bin` before `/run/current-system/sw/bin`). *Corrected after review C7 m1:* the filter removed only the exact `$HOME` spelling; it kept empty, relative and `//home/lead` entries (replaced by a fixed PATH in C8, 10.18). Judge home audit (as root, read-only): no shell startup files, `settings.json` only sets the theme, no MCP servers, skills, agents or commands, only built-in plugins. *Corrected after review C7:* that audit was a root read; its output is not in the repo. |
 | m3 | tmpfiles `d /opt 0755 root root`. Probe: no file under `/opt` that is not root-owned or that is group/other-writable. |
-| m4 | The userns egress probe runs only when `unshare -r true` works. `/opt` probe covers the whole tree. New probes: start folder, HOME-anchored denies, no HOME dir in lead/judge PATH, judge publish with no env. |
+| m4 | The userns egress probe runs only when `unshare -r true` works. `/opt` probe covers the whole tree. New probes: start folder, HOME-anchored denies, no HOME dir in lead/judge PATH, judge publish with no env. *Corrected after review C7 m2-m4:* the `/opt` probe used `-xdev` and hid find errors; the deny probe only read the JSON for 6 of 9 rules, and the live Write probes were manual; in the TMPDIR and publish probes the second test was outside `check` and did not count. Fixed in C8 (10.18). |
 | m5 | Sensitive patterns add `SKILL.md`, `hooks/*`, `.vscode/*`, `*/.vscode/*`, `.pre-commit-config.yaml` (lead-import and collect). |
 
 Results: rex-team tests 138/138, transfer tests 34/34 (VM, as agent). Build
@@ -692,3 +692,48 @@ Next (C8, to agree with the user): turn off auto memory for lead and judge
 (managed setting or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`) and probe it; set a
 fixed root-owned PATH; fix the probes (m2-m4); deny `Edit(~/.*)` and
 `Edit(~/.*/**)`; m6-m9.
+
+### 10.18 C8: fixes for review C7 (2026-12-13)
+
+User accepted recommendations 1-4 of 10.17. dotfiles on `feat-sandboxing`
+after 4ead636e (review-c7@lead, fast-forward); skills after 472ab398.
+
+| Id | Fix |
+|---|---|
+| M1 | Auto memory off for every Claude in the VM: managed `autoMemoryEnabled: false` and managed `env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"` (both names are in the Claude Code 2.1.345 binary), and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in `extraInit` for lead and judge, in the `lead-claude` command after the profile, and in the judge pane `env` argv. Probes: env and managed keys; no file under `~/.claude/projects/*/memory`; a lead `claude -p` that is asked to save a memory saves none. Old lead and judge memory folders removed as root. |
+| m1 | Fixed PATH `/run/wrappers/bin:/run/current-system/sw/bin:/opt/orbstack-guest/bin` for lead and judge (`fixedPath` in `lead.nix`, `JUDGE_PATH` in `rex_claude.py`), in place of the HOME filter. With `/opt/orbstack-guest/bin` in PATH, OrbStack `profile-late` adds nothing. `lead-claude` sets it again after `bash -l`, because the lead can write `~/.bash_profile` and an inherited `__NIXOS_SET_ENVIRONMENT_DONE` skips `extraInit`. Probe: exact value; each entry absolute, a root-owned folder, not group/other-writable (`stat -L`). |
+| m2 | `/opt` probe: no `-xdev`; a find error is a fail. |
+| m3 | Deny probe checks every rule of the managed list. New `probes/vm-lead-write-probe.sh`: one `lead-claude -p` per target (haiku, `acceptEdits`, Bash not allowed, HOME and `/proc/self/root/home/lead` as `--add-dir`, so only the deny rules can stop the write). |
+| m4 | TMPDIR and judge publish probes: both tests inside `check`. |
+| m5, m6 | Managed denies `Edit(~/.*)`, `Edit(~/.*/**)`, `Edit(//proc/**)` (the old rules stay). Lead TMPDIR moves to `/home/lead/tmp` (not a dot folder) so that Write can use it. |
+| m7 | `prepare` closes the `.runs` fd in a `finally`, and the run fd when `fchmod` fails. |
+| m8 | `_is_judge` compares `os.getuid()` with 1002 (no name lookup). |
+| m9 | Sensitive patterns add `.zed/*`, `.idea/*`, `.helix/*` and nested forms (lead-import and collect). |
+
+Plan 10.16 claims that review C7 does not support are marked "Corrected" in
+10.16.
+
+Defect found by the probes (m1): NixOS `/etc/set-environment` runs
+`export PATH="/run/wrappers/bin:$PATH"` after `extraInit`, so the first C8
+build gave `/run/wrappers/bin` twice (lead and judge probe FAIL, 84/1 and
+56/1; agent 54/0). `extraInit` now sets only the tail
+(`fixedPathTail`); `lead-claude` and the judge pane still set the full
+value after the login shell. `orb run` sets `__NIXOS_SET_ENVIRONMENT_DONE`,
+which skips `extraInit`, so the probe reads the PATH of a clean login shell
+(`env -i ... bash -l`) and not its own.
+
+Results (VM system `hvva8m41`, 2026-12-13): transfer tests 35 OK (agent),
+rex-team tests 140 OK (agent); `vm-lead-probe.sh` lead 85/85, judge 57/57,
+agent 54/54; six empty lead and judge memory folders removed. Live Write
+probe `vm-lead-write-probe.sh` (sha256 05c690fc...; first run not valid,
+5-hour limit): run again 2026-12-13 23:05 as lead from a clean login
+(`env -i HOME USER bash -l`): 14/14 PASS, RC 0, control file written.
+Output: `probes/c8-write-probe.out`. Ten targets got the deny error
+"File is in a directory that is denied by your permission settings"
+(`~/CLAUDE.md`, `~/CLAUDE.local.md`, `~/.bash_login`, `~/.curlrc`,
+`~/.cache`, the memory path, `.git`, `.jj`, nested `.mcp.json`,
+`/proc/self/root/home/lead/CLAUDE.md`). Memory: the model found no auto
+memory, no file saved, and the system prompt names no memory dir.
+Limit: for the symlink target (`link-to-bash_login`) the model refused to
+call Write, so that line does not test a deny rule; the symlink case is
+not proved live.

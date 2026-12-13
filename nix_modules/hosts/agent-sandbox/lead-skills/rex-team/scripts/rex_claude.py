@@ -74,6 +74,9 @@ SYSTEM_CLAUDE = "/opt/claude-code/bin/claude"
 # trusted (review C6 m2).
 SYSTEM_BIN = "/run/current-system/sw/bin"
 JUDGE_PYTHON = f"{SYSTEM_BIN}/python3"
+# Fixed PATH of root-owned folders, the same as lead.nix fixedPath (review C7
+# m1). The judge Claude gets it, not the PATH from the profile.
+JUDGE_PATH = f"/run/wrappers/bin:{SYSTEM_BIN}:/opt/orbstack-guest/bin"
 
 
 def judge_pane(model, effort, result, prompt, workspace, publisher):
@@ -85,12 +88,15 @@ def judge_pane(model, effort, result, prompt, workspace, publisher):
     Review C5 M1/m9: bash runs with --noprofile --norc and loads only the
     root-owned /etc/profile, so judge-writable dotfiles never run; publish
     may write only WORKER_RESULT_PATH; no MCP servers (--strict-mcp-config).
-    Review C6 m2: mkdir and the publish python3 by absolute path."""
+    Review C6 m2: mkdir and the publish python3 by absolute path.
+    Review C7 M1/m1: auto memory off and a fixed PATH, set here also when
+    the profile did not run extraInit."""
     run_dir = Path(result).parent
     settings = build_settings(result, publisher, read_only=False, python=JUDGE_PYTHON)
     rule = settings["permissions"]["allow"][0]
     argv = ["/usr/bin/env", f"GIT_CEILING_DIRECTORIES={Path(workspace).parent}",
-            f"WORKER_RESULT_PATH={result}",
+            f"WORKER_RESULT_PATH={result}", f"PATH={JUDGE_PATH}",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
             SYSTEM_CLAUDE, "-p", "--strict-mcp-config", "--setting-sources", "user",
             "--model", model, "--effort", effort,
             "--settings", json.dumps(settings),

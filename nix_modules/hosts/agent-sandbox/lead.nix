@@ -47,16 +47,27 @@ let
     ${pkgs.coreutils}/bin/chmod 0600 ${sock}
   '';
 
-  # Drop PATH entries under HOME (~/.nix-profile/bin and the like): they
-  # are user-writable and come before /run/current-system/sw/bin
-  # (review C6 m2).
-  stripHomePath = ''
-    _p=; _ifs=$IFS; IFS=:
-    for _d in $PATH; do
-      case "$_d" in "$HOME"|"$HOME"/*) ;; *) _p="''${_p:+$_p:}$_d" ;; esac
-    done
-    IFS=$_ifs; PATH=$_p; export PATH; unset _p _d _ifs
-  '';
+  # Fixed PATH of root-owned folders for lead and judge (review C7 m1; was a
+  # filter that removed HOME entries, review C6 m2). No empty, relative or
+  # user-writable entry. The OrbStack profile-late adds its entries only
+  # when PATH has no /opt/orbstack-guest/bin, so this PATH stays as it is.
+  # rex_claude.py JUDGE_PATH has the same value.
+  # NixOS set-environment runs `export PATH="/run/wrappers/bin:$PATH"` after
+  # extraInit, so extraInit sets only the tail (fixedPathTail); a login shell
+  # then has exactly fixedPath. lead-claude and the judge pane set the full
+  # value after the login shell.
+  fixedPathTail = "/run/current-system/sw/bin:/opt/orbstack-guest/bin";
+  fixedPath = "/run/wrappers/bin:${fixedPathTail}";
+
+  # Env for every lead and judge Claude: the fixed PATH and no auto memory
+  # (review C7 M1: all lead sessions share one memory folder, and Claude
+  # loads its MEMORY.md at each start with no prompt).
+  claudeEnv = "export PATH=${fixedPath} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1";
+  initEnv = "export PATH=${fixedPathTail} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1";
+
+  # Lead scratch folder: not a dot folder, so the Write tool can use it
+  # (Edit(~/.*/**) is denied below).
+  leadTmp = "/home/lead/tmp";
 
   proxyEnv = port: ''
     export http_proxy=http://127.0.0.1:${toString port} https_proxy=http://127.0.0.1:${toString port}
@@ -87,7 +98,9 @@ let
   };
 
   # Start the lead's Claude with the login environment, in an empty folder
-  # (no repo files in cwd), from the root-owned install.
+  # (no repo files in cwd), from the root-owned install. claudeEnv is set
+  # again after the profile: the lead can write ~/.bash_profile, and an
+  # inherited __NIXOS_SET_ENVIRONMENT_DONE skips extraInit (review C7 m1).
   lead-claude = pkgs.writeShellApplication {
     name = "lead-claude";
     text = ''
@@ -96,7 +109,7 @@ let
         exit 1
       fi
       # shellcheck disable=SC2016
-      exec ${pkgs.bashInteractive}/bin/bash -lc 'cd ${leadSession} && exec ${systemClaude} --strict-mcp-config "$@"' lead-claude "$@"
+      exec ${pkgs.bashInteractive}/bin/bash -lc '${claudeEnv} && cd ${leadSession} && exec ${systemClaude} --strict-mcp-config "$@"' lead-claude "$@"
     '';
   };
 in
@@ -147,8 +160,9 @@ in
     "d ${judgeSockDir} 0755 root root -"
     "d ${reviewDir} 2750 lead judge -"
     "d ${resultDir} 2750 judge lead -"
-    # Private temp dirs (review C4 M6, C5 m3).
-    "d /home/lead/.tmp 0700 lead lead -"
+    # Private temp dirs (review C4 M6, C5 m3). The lead one is not a dot
+    # folder (review C7 m5).
+    "d ${leadTmp} 0700 lead lead -"
     "d /home/judge/.tmp 0700 judge judge -"
     # Empty, root-owned start folder for lead-claude (review C5 M2, C6 M1).
     "d ${leadSession} 0555 root root -"
@@ -207,10 +221,10 @@ in
     if [ "$(id -u)" = ${toString leadUid} ]; then
       # No ~/.npm-global/bin in PATH: Claude Code comes from ${systemClaude}.
       export NPM_CONFIG_PREFIX=/home/lead/.npm-global
-      ${stripHomePath}
+      ${initEnv}
       export REX_AUTOSTART=false
       ${proxyEnv 3129}
-      export TMPDIR=/home/lead/.tmp CLAUDE_CODE_TMPDIR=/home/lead/.tmp
+      export TMPDIR=${leadTmp} CLAUDE_CODE_TMPDIR=${leadTmp}
       export REX_SERVER=unix://${leadSock}
       export REX_JUDGE_SERVER=unix://${judgeSock}
       export REX_TEAM_REVIEW_DIR=${reviewDir} REX_TEAM_RESULT_DIR=${resultDir}
@@ -221,7 +235,7 @@ in
     if [ "$(id -u)" = ${toString judgeUid} ]; then
       export NPM_CONFIG_PREFIX=/home/judge/.npm-global
       # No ~/.npm-global/bin in PATH (review C6 m2): judge-writable.
-      ${stripHomePath}
+      ${initEnv}
       export REX_AUTOSTART=false
       export TMPDIR=/home/judge/.tmp CLAUDE_CODE_TMPDIR=/home/judge/.tmp
       ${proxyEnv 3130}
@@ -245,9 +259,20 @@ in
   environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
     allowManagedHooksOnly = true;
     allowedMcpServers = [ ];
+    # No auto memory for any Claude in the VM (review C7 M1). The env key
+    # covers a Claude that did not get claudeEnv.
+    autoMemoryEnabled = false;
+    env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
     permissions = {
       disableBypassPermissionsMode = "disable";
       deny = [
+        # Every dot file and dot folder in HOME: shell, editor and tool
+        # startup files (review C7 m5). The rules below stay as a second
+        # layer.
+        "Edit(~/.*)"
+        "Edit(~/.*/**)"
+        # Writes through /proc/self/root and the like (review C7 m6).
+        "Edit(//proc/**)"
         "Edit(~/.claude/**)"
         "Edit(~/.ssh/**)"
         "Edit(~/.config/**)"

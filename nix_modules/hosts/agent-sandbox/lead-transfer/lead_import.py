@@ -80,6 +80,7 @@ SENSITIVE = (
     "*/SKILL.md", "*.sh", "*/hooks/*", ".github/*", "*/.nvim.lua", ".lazy.lua", "*/.lazy.lua",
     ".agents/*", "*/.agents/*", "*/.mcp.json", "SKILL.md", "hooks/*", ".vscode/*",
     "*/.vscode/*", ".pre-commit-config.yaml",
+    ".zed/*", "*/.zed/*", ".idea/*", "*/.idea/*", ".helix/*", "*/.helix/*",
 )
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 

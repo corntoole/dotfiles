@@ -153,6 +153,14 @@ class PrepareFdTests(VmLeadBase):
         self.assertEqual(os.stat(run_dir / "worker_result.py").st_mode & 0o777, 0o700)
         self.assertEqual(os.stat(run_dir / "dispatch.json").st_mode & 0o777, 0o600)
 
+    def test_parent_fd_closed_on_error(self):
+        # Review C7 m7: .runs below the workspace is refused after the .runs
+        # fd is open; that fd must be closed.
+        before = set(os.listdir("/dev/fd"))
+        with self.assertRaises(ValueError):
+            worker_result.prepare("s", self.root, sandbox=True)
+        self.assertEqual(set(os.listdir("/dev/fd")), before)
+
 
 class PinnedPublishTests(unittest.TestCase):
     def setUp(self):
@@ -200,6 +208,12 @@ class JudgePublishTests(unittest.TestCase):
                 worker_result.publish(str(target), "ready for review", "c", "k")
         self.assertFalse(target.exists())
 
+    def test_is_judge_by_uid(self):
+        # Review C7 m8: uid compare, no name lookup that can fail open.
+        for uid, want in ((1002, True), (1001, False), (501, False), (0, False)):
+            with mock.patch.object(worker_result.os, "getuid", lambda uid=uid: uid):
+                self.assertIs(worker_result._is_judge(), want, uid)
+
     def test_judge_result_pattern(self):
         ok = "/var/lib/rex-judge/judge-c6-review-05247d77eabc/result.md"
         self.assertTrue(worker_result.JUDGE_RESULT_RE.match(ok))
@@ -214,10 +228,13 @@ class SensitiveTests(unittest.TestCase):
             "src/a.py", ".claude/settings.json", "x/.mcp.json", "AGENTS.md", "flake.nix",
             "rex-team/scripts/sandbox.py", "docs/readme.md", "bin/nix-switch", "x/hooks/pre",
             ".agents/skills/rex-team/scripts/x.py", "a/.nvim.lua",
+            ".zed/settings.json", "a/.idea/workspace.xml", ".helix/config.toml", "zed/x.py",
         ])
         self.assertEqual(got, sorted([".claude/settings.json", "x/.mcp.json", "AGENTS.md", "flake.nix",
                                       "rex-team/scripts/sandbox.py", "bin/nix-switch", "x/hooks/pre",
-                                      ".agents/skills/rex-team/scripts/x.py", "a/.nvim.lua"]))
+                                      ".agents/skills/rex-team/scripts/x.py", "a/.nvim.lua",
+                                      ".zed/settings.json", "a/.idea/workspace.xml",
+                                      ".helix/config.toml"]))
 
 
 class ResultReadTests(unittest.TestCase):
@@ -283,6 +300,9 @@ class JudgeTests(VmLeadBase):
         self.assertIn("/run/current-system/sw/bin/mkdir -m 2750", script)
         self.assertIn("Bash(/run/current-system/sw/bin/python3 -I ", script)
         self.assertIn(f"WORKER_RESULT_PATH={out['result_path']}", script)
+        # Review C7 M1/m1: fixed PATH and no auto memory for the judge Claude.
+        self.assertIn(" PATH=/run/wrappers/bin:/run/current-system/sw/bin:/opt/orbstack-guest/bin ", script)
+        self.assertIn(" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 /opt/claude-code/bin/claude -p", script)
         self.assertEqual(command[command.index("--") + 1:command.index("--") + 4],
                          [sandbox.VM_BASH, "--noprofile", "--norc"])
         self.assertIn("--allowedTools", script)

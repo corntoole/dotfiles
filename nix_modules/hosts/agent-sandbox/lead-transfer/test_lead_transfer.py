@@ -294,6 +294,20 @@ class LeadTransferTest(unittest.TestCase):
         self.assertEqual(sorted(rec["sensitive"]),
                          [".agents/skills/rex-team/scripts/x.py", "dot_config/\u00e9.lua"])
 
+    def test_sensitive_editor_folders(self):
+        # Review C7 m9: editor project settings can run code.
+        for rel in (".zed/settings.json", "a/.idea/workspace.xml", ".helix/config.toml", "zed/x.txt"):
+            p = self.f.lead / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("x\n")
+        sh("git", "add", "-A", cwd=self.f.lead)
+        sh("git", "commit", "-q", "-m", "editors", cwd=self.f.lead)
+        self.f.export()
+        rec = self.f.do_import("dotfiles-1")
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual(sorted(rec["sensitive"]),
+                         [".helix/config.toml", ".zed/settings.json", "a/.idea/workspace.xml"])
+
     def test_pinned_key_mismatch_refused(self):
         self.f.commit("one\n")
         self.f.export()

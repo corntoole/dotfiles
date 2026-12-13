@@ -55,6 +55,7 @@ SENSITIVE = (
     "bin/*", "*.sh", "rex-team/*", "*/rex-team/*", "*/lead-transfer/*", "dot_config/*",
     ".github/*", "*/.nvim.lua", ".lazy.lua", "*/.lazy.lua", ".agents/*", "*/.agents/*",
     ".vscode/*", "*/.vscode/*", ".pre-commit-config.yaml",
+    ".zed/*", "*/.zed/*", ".idea/*", "*/.idea/*", ".helix/*", "*/.helix/*",
 )
 
 

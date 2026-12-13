@@ -50,33 +50,41 @@ def prepare(slice_name, workspace, parent=None, sandbox=False, reason=None):
             {"slice": slice_name, "workspace": str(workspace)},
         )
     parent_fd = None
-    if sandbox:
-        parent = parent or os.environ.get("REX_TEAM_RUNS_DIR")
-        if not parent:
-            # Keep the fd that _runs_dir_fd opened (O_NOFOLLOW): the path is
-            # not resolved again, so a later swap of .runs is not followed
-            # (review C6 m1).
-            parent_fd = sandbox_paths._runs_dir_fd()[0]
-            parent = sandbox_paths.host_root() / ".runs"
-        sandbox_paths.to_vm_path(parent)  # ValueError when outside the host root
-        sandbox_paths.to_vm_path(workspace)
-    else:
-        parent = parent or os.environ.get("REX_TEAM_RUNS_DIR") or tempfile.gettempdir()
-    if parent_fd is None:
-        parent = Path(parent).expanduser().resolve(strict=True)
-        if not parent.is_dir():
-            raise ValueError("result parent must be a directory")
-    _outside_workspace(Path(parent), workspace)
+    # The finally closes parent_fd also when a check below raises (review C7 m7).
+    try:
+        if sandbox:
+            parent = parent or os.environ.get("REX_TEAM_RUNS_DIR")
+            if not parent:
+                # Keep the fd that _runs_dir_fd opened (O_NOFOLLOW): the path is
+                # not resolved again, so a later swap of .runs is not followed
+                # (review C6 m1).
+                parent_fd = sandbox_paths._runs_dir_fd()[0]
+                parent = sandbox_paths.host_root() / ".runs"
+            sandbox_paths.to_vm_path(parent)  # ValueError when outside the host root
+            sandbox_paths.to_vm_path(workspace)
+        else:
+            parent = parent or os.environ.get("REX_TEAM_RUNS_DIR") or tempfile.gettempdir()
+        if parent_fd is None:
+            parent = Path(parent).expanduser().resolve(strict=True)
+            if not parent.is_dir():
+                raise ValueError("result parent must be a directory")
+        _outside_workspace(Path(parent), workspace)
 
-    # The parent may be agent-writable (/work/.runs): only fd calls below it,
-    # O_EXCL | O_NOFOLLOW, fchmod (review C5 M4).
-    if parent_fd is None:
-        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    name = f"worker-result-{secrets.token_hex(6)}"
-    os.mkdir(name, 0o700, dir_fd=parent_fd)
-    run_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
-    os.close(parent_fd)
-    os.fchmod(run_fd, 0o700)
+        # The parent may be agent-writable (/work/.runs): only fd calls below it,
+        # O_EXCL | O_NOFOLLOW, fchmod (review C5 M4).
+        if parent_fd is None:
+            parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        name = f"worker-result-{secrets.token_hex(6)}"
+        os.mkdir(name, 0o700, dir_fd=parent_fd)
+        run_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+    try:
+        os.fchmod(run_fd, 0o700)
+    except BaseException:
+        os.close(run_fd)
+        raise
     run_dir = parent / name
     result_path = run_dir / "result.md"
     dispatch_path = run_dir / "dispatch.json"
@@ -115,15 +123,13 @@ def _write_new(dir_fd, name, data, mode):
 JUDGE_NAME_RE = re.compile(r"^judge-[a-z0-9][a-z0-9-]{0,47}-[0-9a-f]{12}$")
 JUDGE_RESULT_RE = re.compile(
     r"^/var/lib/rex-judge/judge-[a-z0-9][a-z0-9-]{0,47}-[0-9a-f]{12}/result\.md$")
-JUDGE_USER = "judge"
+JUDGE_UID = 1002  # lead.nix judgeUid
 
 
 def _is_judge():
-    try:
-        import pwd
-        return pwd.getpwuid(os.getuid()).pw_name == JUDGE_USER
-    except (ImportError, KeyError):
-        return False
+    # By uid, with no name lookup: a lookup error cannot make it fail open
+    # (review C7 m8).
+    return os.getuid() == JUDGE_UID
 
 
 def prepare_judge(slice_name, workspace):
