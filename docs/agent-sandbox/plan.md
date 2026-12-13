@@ -212,7 +212,7 @@ multi-part denied path such as `ws/.jj/repo` or `ws/.claude/settings.json`, but
 Document all open findings as known limits. The sandbox then blocks accidents
 and simple scripts, not a steered lead that plants files on purpose.
 
-### Option C: lead in a VM
+### Option C: lead in a VM (chosen after review 4; design in section 10)
 
 Run the lead in its own VM (H5 option b, declined before). Removes the
 "plant now, run later on the host" class. Needs Rex, memo and jj access from
@@ -240,3 +240,65 @@ any jj or git command runs in that repo:
 - `atelier/.git/objects/info/alternates` (empty file) if a probe made it
 - `~/lead-work/.claude` if a session ever ran with cwd `~/lead-work`
 - empty `sbxprobe` jj commits: `jj abandon 'description(exact:"sbxprobe\n") & empty()'`
+
+## 10. Option C design: lead in a VM (draft, needs user decisions)
+
+### 10.1 Facts found
+
+- `rex` talks to the Rex server through the Unix socket in `REX_SERVER`
+  (`~/Library/Application Support/rex/server.sock`). The `rex` binary is
+  Mach-O arm64. A Linux VM cannot run it, and an isolated VM cannot reach the
+  socket.
+- Raw Rex access is host code execution (`rex run`, `rex do` with Lua,
+  `rex send` to any pane, `rex api`). So a VM lead with raw Rex access is not
+  sandboxed. Rex access must go through a host broker with fixed operations.
+- `memo` is one Python script plus `~/.optmem/memory`.
+- `agent-sandbox` egress already allows `api.anthropic.com`.
+
+### 10.2 Proposed design
+
+1. **VM.** New OrbStack isolated machine `lead-sandbox` (NixOS 25.11,
+   `nixpkgs-sandbox`, Squid egress like `agent-sandbox`). Separate from
+   `agent-sandbox`, so workers cannot write lead state.
+2. **Mounts.** `~/agent-work/vm` at `/work` (patch export/collect, as today;
+   still untrusted), `~/lead-vm/rpc` at `/rpc` (broker queue),
+   `~/lead-vm/outbox` at `/outbox` and `~/lead-vm/inbox` at `/inbox`
+   (git bundles). No other host path.
+3. **Repos.** The lead keeps its own jj clones on the VM disk, seeded from git
+   bundles that the host writes to `inbox`. The lead commits there.
+   `lead-export` writes bundles to `outbox`. The user runs `lead-import` on the
+   Mac: `git bundle verify`, then fetch into `refs/remotes/lead/*` only. jj
+   shows `feat-sandboxing@lead`. No host process runs code or reads config
+   from a VM-written repo.
+4. **Rex broker.** Host daemon `rex-broker` (`/usr/bin/python3 -I`, launchd
+   agent from home-manager) reads JSON requests from `~/lead-vm/rpc`, checks a
+   fixed schema, and runs fixed `rex` commands. Operations: `launch` (a fixed
+   preset: Pi worker or Claude judge, always `orb run -m agent-sandbox -u agent
+   -w /work/...`), `send` and `send-key` (enter, escape, ctrl-c) to panes that
+   the broker made, `capture` of those panes, `close`, and `vm-run` (argv in
+   `agent-sandbox`, with the `lead-vm` argument checks). No `run`, `do`, `api`,
+   or other panes. This replaces "rex is a full bypass" (section 3).
+5. **Judges.** Claude judges run in `agent-sandbox` (needs a Claude login
+   there) and read a diff file that the lead exports. No host judges.
+6. **Tests.** Worker code is tested in `agent-sandbox` through broker `vm-run`,
+   never in `lead-sandbox`.
+7. **Policy.** Claude Code managed settings in `/etc/claude-code/` inside the
+   VM (root-owned, from the flake): sandbox on, deny list, atelier rules as
+   managed CLAUDE.md, rex-team skill read-only. The lead cannot change them.
+8. **Egress of lead-sandbox.** `api.anthropic.com` and the Claude login hosts
+   only. No git hosts (bundles only).
+9. **memo.** Per E15: the VM gets a copy of the memo script and its own store,
+   seeded from `~/.optmem/memory`. No host process reads the VM store.
+10. **Host D4d.** Keep it as a fallback for host sessions. No D4e.
+11. **Login.** The user runs `claude` login in each VM. The lead does not
+    answer login or trust prompts.
+
+### 10.3 Slices
+
+| Id | Repo | Content |
+|---|---|---|
+| C1 | dotfiles | `nixosConfigurations.lead-sandbox`: user, egress, tools, managed settings, memo, rules and skill. |
+| C2 | skills | `rex-broker` (host) and `rexq` client (VM), schema, tests. |
+| C3 | dotfiles | `lead-seed`, `lead-export`, `lead-import` (bundles). |
+| C4 | skills | rex-team "VM lead" mode: `rexq` instead of `rex`, result files under `/work/runs`. |
+| C5 | dotfiles | Probes (broker refusals, mounts, egress, bundle import), then Opus review at effort high. |
