@@ -3,6 +3,7 @@
 #   orb create --isolated --isolate-network --mount "$HOME/agent-work/vm:/work" --user agent nixos:25.11 agent-sandbox
 #   Mount ONLY ~/agent-work/vm: VM uid 501 equals the Mac user, so anything
 #   mounted is writable by agents. Build from a copy pushed to /root/flake.
+# lead.nix adds user `lead` (uid 1001) and the Rex login server (plan s10).
 { config, lib, pkgs, modulesPath, ... }:
 
 {
@@ -11,6 +12,7 @@
     ./orbstack.nix
     ./egress.nix
     ./agent-tools.nix
+    ./lead.nix
   ];
 
   networking.hostName = "agent-sandbox";

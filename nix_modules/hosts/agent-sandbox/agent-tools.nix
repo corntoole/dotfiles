@@ -1,5 +1,6 @@
-# Agent CLIs inside the VM. One-time setup by the user:
+# Agent CLIs inside the VM. One-time setup by the user, for each user:
 #   orb -m agent-sandbox -u agent   # then: agent-install-tools, pi, claude login
+#   orb -m agent-sandbox -u lead    # then: agent-install-tools, claude login
 # Credentials stay in /home/agent; nothing secret lives in this config.
 { pkgs, ... }:
 
@@ -16,11 +17,14 @@ let
     name = "agent-install-tools";
     runtimeInputs = [ pkgs.nodejs_22 pkgs.coreutils pkgs.jq ];
     text = ''
-      if [ "$(id -u)" != 501 ]; then
-        echo "agent-install-tools: run as the agent user (uid 501), not uid $(id -u)" >&2
-        exit 1
-      fi
-      : "''${NPM_CONFIG_PREFIX:=/home/agent/.npm-global}"
+      case "$(id -u)" in
+        501) : "''${NPM_CONFIG_PREFIX:=/home/agent/.npm-global}" ;;
+        1001) : "''${NPM_CONFIG_PREFIX:=/home/lead/.npm-global}" ;;
+        *)
+          echo "agent-install-tools: run as agent (uid 501) or lead (uid 1001), not uid $(id -u)" >&2
+          exit 1
+          ;;
+      esac
       export NPM_CONFIG_PREFIX
 
       installed_version() {

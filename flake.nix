@@ -13,9 +13,14 @@
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Rex (prebuilt release) for the agent-sandbox login server; lead-in-VM.
+    rex = {
+      url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
+      inputs.nixpkgs.follows = "nixpkgs-sandbox";
+    };
   };
 
-  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, determinate, nix-darwin, home-manager }:
+  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, determinate, nix-darwin, home-manager, rex }:
   let
     configuration = { lib, pkgs, ... }: {
       # List packages installed in system profile. To search by name, run:
@@ -261,6 +266,7 @@
         system = "aarch64-linux";
         modules = [
           globalModulesLinuxAarch64
+          rex.nixosModules.default
           (import ./nix_modules/hosts/agent-sandbox/configuration.nix)
         ];
       };

@@ -312,3 +312,31 @@ any jj or git command runs in that repo:
 - A worker (`agent`) can drive every `agent` pane, judges included. Same as
   today.
 - Mac client api 24 vs server api 31 worked for `ls` and `whoami`; check the GUI.
+
+### 10.5 C1 (written, not built)
+
+Files: `flake.nix` (input `rex`, follows `nixpkgs-sandbox`; module on
+`agent-sandbox`), `hosts/agent-sandbox/lead.nix` (new), `egress.nix`,
+`configuration.nix`, `agent-tools.nix`.
+
+- `lead` uid 1001, home 0700, password `!`. `agent` password `*`.
+- `services.rex.loginServer` (pam off): `agent` <- `peer:1001`, `peer:0`.
+  Extra socket `/run/rex-lead/lead.sock`, chowned to `lead` by ExecStartPost
+  (directory root 0755). Lead env: `REX_SERVER` to that socket, Mac `REX_*`
+  unset.
+- Egress: squid port 3128 = agent hosts, 3129 = lead hosts
+  (`api.anthropic.com`, `claude.ai`, `platform.claude.com`,
+  `console.anthropic.com`, `registry.npmjs.org`). nftables: each uid only its
+  own port; the other port is dropped. Access log format `audit` with `lp=`.
+- Audit: journald `Storage=persistent`.
+- Managed settings: only `disableBypassPermissionsMode = disable`. The VM is
+  the sandbox. Claude bubblewrap in the container is untested.
+- Login hosts are a guess; the C1 probe confirms them.
+
+Build steps (needs `orb *` excluded at the user tier, decision A): push a
+copy to `/root/flake`, `nix flake lock` as root in the VM (new `rex` input),
+pull `flake.lock` back, `nixos-rebuild switch --flake /root/flake#agent-sandbox`,
+then probes: lead socket owner, `rex whoami` as lead = agent, pane uid 501,
+agent cannot open `/home/lead` or `lead.sock`, lead egress (allowed and
+refused hosts, port 3128 refused), agent cannot use 3129, journald
+persistent, squid `lp=`.
