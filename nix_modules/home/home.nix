@@ -90,6 +90,18 @@ in
         identityFile = lib.mkDefault [ "~/.ssh/id_ed25519" ];
         identitiesOnly = true;
       };
+      # Rex servers in the OrbStack VM agent-sandbox (plan 10.1 C0-4). Values
+      # from ~/.orbstack/ssh/config. Use:
+      #   rex -S ssh://agent-sandbox-rex/run/rex-judge/login-server.sock ls
+      "agent-sandbox-rex" = {
+        hostname = "127.0.0.1";
+        port = 32222;
+        user = "lead@agent-sandbox";
+        identityFile = [ "~/.orbstack/ssh/id_ed25519" ];
+        identitiesOnly = true;
+        proxyCommand = "'/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper' ssh-proxy-fdpass 501 ${config.home.homeDirectory}";
+        extraOptions.UserKnownHostsFile = "~/.orbstack/ssh/known_hosts";
+      };
     };
   };
 }
