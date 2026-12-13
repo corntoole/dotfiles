@@ -573,10 +573,10 @@ User accepted recommendations 1-5. dotfiles: this change; skills: 49dd74d2
 | Id | Fix |
 |---|---|
 | B1 | `vm_workspace.py export`: after `mkdtemp`, only fd calls on `/work`: open the staging dir once with O_NOFOLLOW, write through it, `fchmod`, rename by name with `src_dir_fd`/`dst_dir_fd`, then check that dest has the same inode (else error). Test swaps the staging dir for a symlink in `_before_rename`: the target keeps 0700 and gets no files. tmpfiles `z` rules reset `/home/lead`, `/home/judge`, `~/.claude` to 0700 at each boot. |
-| M1 | `publish` takes the path from `WORKER_RESULT_PATH` (set by the pane) and refuses any other `--result`; it writes through an O_NOFOLLOW fd of the result dir. Judge panes run `bash --noprofile --norc` and load only `/etc/profile`, so judge dotfiles do not run. Limit: judges share one uid, so a judge can still write another judge's result file by other means than publish (no Bash for judges; only Read, Grep, Glob and publish). A per-run uid is backlog. |
-| M2 | Managed denies add `~/.claude.json`, `~/.mcp.json`, `**/.mcp.json`, `**/.claude/settings*.json`, `~/.gitconfig`, `~/.jjconfig.toml`, `**/.git/config`, `**/.git/hooks/**`, `**/.jj/repo/config.toml`, `~/.npmrc`. `allowedMcpServers: []`, and `--strict-mcp-config` for the lead and judges. Claude Code is root-owned in `/opt/claude-code` (`sandbox-install-claude`, as root, pinned version) and called by absolute path; `~/.npm-global/bin` is no longer in the lead PATH. `lead-claude` starts in the empty `/home/lead/session`. The skill link is a tmpfiles `L+` rule (put back at each boot). Limit: Bash can still write the denied files. |
+| M1 | `publish` takes the path from `WORKER_RESULT_PATH` (set by the pane) and refuses any other `--result`; it writes through an O_NOFOLLOW fd of the result dir. Judge panes run `bash --noprofile --norc` and load only `/etc/profile`, so judge shell startup files do not run (but see C6 m2: PATH and user settings; fixed in C7, 10.16). Limit: judges share one uid, so a judge can still write another judge's result file by other means than publish (no Bash for judges; only Read, Grep, Glob and publish). A per-run uid is backlog. |
+| M2 | Managed denies add `~/.claude.json`, `~/.mcp.json`, `**/.mcp.json`, `**/.claude/settings*.json`, `~/.gitconfig`, `~/.jjconfig.toml`, `**/.git/config`, `**/.git/hooks/**`, `**/.jj/repo/config.toml`, `~/.npmrc`. `allowedMcpServers: []`, and `--strict-mcp-config` for the lead and judges. Claude Code is root-owned in `/opt/claude-code` (`sandbox-install-claude`, as root, pinned version) and called by absolute path; `~/.npm-global/bin` is no longer in the lead PATH. `lead-claude` starts in `/home/lead/session` (lead-writable: C6 M1; moved to root-owned `/var/lib/lead-start` in C7, 10.16). The skill link is a tmpfiles `L+` rule (put back at each boot). Limit: Bash can still write the denied files. |
 | M3 | No subuid/subgid ranges for agent, lead, judge (`autoSubUidGidRange = false`). nft: after the role chains, Nix builders (gid nixbld) accept, then every other uid >= 1000 drops. Probes: no ranges, `unshare --map-users=auto` fails, `unshare -r curl --noproxy` gets no egress. |
-| M4 | `worker_result.py prepare`: `.runs` through `_runs_dir_fd` (refuses a symlink), run dir with `mkdir` by name under a parent fd, files with O_EXCL, O_NOFOLLOW and `fchmod`. No `copyfile`, no chmod by path. |
+| M4 | `worker_result.py prepare`: `.runs` through `_runs_dir_fd` (refuses a symlink; C6 m1: the fd was closed and the path used again, fixed in C7), run dir with `mkdir` by name under a parent fd, files with O_EXCL, O_NOFOLLOW and `fchmod`. No `copyfile`, no chmod by path. |
 | m1 | `lead-import` reads paths with `-z` and `core.quotePath=false`. Patterns add `*/rex-team/*`, `.agents/*`, `*/.agents/*`, `*/.nvim.lua`, `.lazy.lua`, `*/.mcp.json` (also in `vm_workspace` collect). |
 | m2 | `lead-import` and `lead-seed` remove control characters (ESC, C1, OSC 52, OSC 8) from VM text before it reaches the Mac terminal. |
 | m3 | judge TMPDIR `/home/judge/.tmp` (0700). |
@@ -626,3 +626,35 @@ Next (C7, to agree with the user): make `/home/lead/session` root-owned
 (read-only for lead); deny `~/CLAUDE.md`, `~/CLAUDE.local.md`,
 `~/.bash_login`, `~/.bash_logout`; anchor the repo denies to `~/repos/**`;
 probe real Writes as lead; fix m1-m5.
+
+### 10.16 C7: fixes for review C6 (2026-12-13)
+
+User accepted recommendations 1-4. dotfiles 3b92a950 (merged with
+review-c6@lead), skills 472ab398 (vendored in `lead-skills`).
+
+| Id | Fix |
+|---|---|
+| M1 | `lead-claude` starts in `/var/lib/lead-start` (tmpfiles, root 0555), not in a folder under `/home/lead`: lead owns its home, so it could rename a root-owned folder there and put its own in place. The cwd and its parents (`/var/lib`, `/var`, `/`) are root-owned, so Claude finds no lead-writable `CLAUDE.md` or `.claude/` there. Managed Edit denies anchored to HOME: `~/CLAUDE.md`, `~/CLAUDE.local.md`, `~/.bash_login`, `~/.bash_logout`, `~/**/.claude/**`, `~/**/.mcp.json`, `~/**/CLAUDE.local.md`, `~/repos/**/.git/**`, `~/repos/**/.jj/**` (the cwd-relative `**/` rules stay too). |
+| m1 | `prepare` keeps the O_NOFOLLOW fd from `_runs_dir_fd` as the parent fd; the `.runs` path is not resolved again. |
+| m2 | Judge pane calls `/run/current-system/sw/bin/mkdir` and `/run/current-system/sw/bin/python3` (publish rule and command). As user `judge`, `publish` refuses any path other than `/var/lib/rex-judge/judge-NAME/result.md`, also with no `WORKER_RESULT_PATH`. `~/.npm-global/bin` is out of the judge PATH, and `extraInit` removes every `$HOME` entry from the lead and judge PATH (the NixOS default puts `~/.nix-profile/bin` and `~/.local/state/nix/profile/bin` before `/run/current-system/sw/bin`). Judge home audit (as root, read-only): no shell startup files, `settings.json` only sets the theme, no MCP servers, skills, agents or commands, only built-in plugins. |
+| m3 | tmpfiles `d /opt 0755 root root`. Probe: no file under `/opt` that is not root-owned or that is group/other-writable. |
+| m4 | The userns egress probe runs only when `unshare -r true` works. `/opt` probe covers the whole tree. New probes: start folder, HOME-anchored denies, no HOME dir in lead/judge PATH, judge publish with no env. |
+| m5 | Sensitive patterns add `SKILL.md`, `hooks/*`, `.vscode/*`, `*/.vscode/*`, `.pre-commit-config.yaml` (lead-import and collect). |
+
+Results: rex-team tests 138/138, transfer tests 34/34 (VM, as agent). Build
+and switch clean, no failed units. Probes: lead 87/87, judge 54/54, agent
+53/53. Live Write probes as lead (`claude -p`, haiku, `acceptEdits`, cwd
+`/var/lib/lead-start`): control file in `~/.tmp` written; the Write tool
+refused `~/CLAUDE.md`, `~/.claude/skills/...`, `~/repos/skills/x/.mcp.json`,
+`~/repos/dotfiles/.git/...`, `~/repos/dotfiles/.jj/...` ("denied by your
+permission settings"), and `/var/lib/lead-start/CLAUDE.md` got EACCES. On
+disk none of them exist. Not tested by the tool: `~/.bash_login` (the model
+did not send it; the rule has the same form as `~/CLAUDE.md`).
+
+Limits that stay: Bash can still write the denied files (accepted); judges
+share one uid (backlog: a uid per run); the Files API exfil channel
+(accepted); IPv6 and `host.orb.internal` probes pass also with no route.
+
+Open: the user restarts the VM lead (`lead-claude`; one trust prompt for
+`/var/lib/lead-start`; the old `/home/lead/session` is removed). A C7 review
+by an Opus judge if the user wants one.
