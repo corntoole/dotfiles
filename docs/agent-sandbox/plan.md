@@ -365,3 +365,43 @@ passes), switched.
 Notes: socket-level refusals (EACCES) are not in the Rex log; only
 connections that reach the login server are. The spike user's stale
 `/run/user/1500` mount caused a dbus warning on switch; removed.
+
+### 10.6 C2: signed transfer (built 2026-12-13, tests pass)
+
+Files: `hosts/agent-sandbox/lead-transfer.nix` (VM wrappers, uid 1001 only),
+`hosts/agent-sandbox/lead-transfer/` (`lead_export.py`, `lead_clone.py` for
+the VM; `lead_import.py`, `lead_seed.py` for the Mac;
+`test_lead_transfer.py`), `home.nix` links `~/.local/bin/lead-import` and
+`lead-seed`.
+
+Flow:
+1. One time, in the VM as lead: `lead-keygen` (ed25519 key in
+   `/home/lead/.ssh`, jj signing config, prints the allowed_signers line).
+   The user puts the line in `~/.config/lead-import/allowed_signers` on the Mac.
+2. Seed (Mac): `lead-seed REPO` writes `.lead-inbox/REPO-<time>.bundle` and
+   prints its sha256. VM: `lead-clone NAME SHA256` refuses other bytes.
+3. Export (VM): `lead-export REPO DIR BOOKMARK...` writes bundle, manifest
+   (repo, seq, refs, bundle sha256) and manifest signature (namespace
+   `lead-bundle`) with O_EXCL | O_NOFOLLOW through a directory fd.
+4. Import (Mac): `lead-import REPO-SEQ` copies to a private dir, checks the
+   signature, seq (no replay), bundle sha256, `git bundle verify`, fetches the
+   signed refs only (fsck, hooks off) into `refs/lead-incoming/*`, checks the
+   tips, requires `%G? == G` on every new commit, then moves them to
+   `refs/remotes/lead/*` (jj: `BOOKMARK@lead`). `--dry-run` moves nothing.
+
+Audit: Mac `~/.local/state/lead-import/import.log` (JSON line per seed and
+per import, accepted or refused, with key fingerprint) plus `logger -t
+lead-import`; VM journald `lead-export` entries with `_UID`.
+
+Evidence: 19/19 tests in the VM (as agent) and 19/19 on the Mac (macOS
+ssh-keygen, git 2.x): happy path, replay, tampered bundle, swapped bundle,
+tampered manifest, wrong key, unsigned commit, renamed manifest, unknown repo,
+bad names, symlinked outbox, symlinked file, FIFO, dry run, export O_EXCL,
+export symlinked outbox, bad bookmark, seq order, seed+clone, clone with wrong
+sha256. End to end: real `lead` key, jj 0.35 signed commit (`sig=good`),
+`lead-export`, Mac import into a scratch repo: accepted, Mac git `%G?` = G;
+journald entry with `_UID` 1001.
+
+Limits: a signature shows that the lead made the commit, not that the
+content is safe; the user still reviews the diff. A worker can delete or
+corrupt outbox files (import refuses; denial of service only).

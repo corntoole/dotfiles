@@ -13,6 +13,7 @@
     ./egress.nix
     ./agent-tools.nix
     ./lead.nix
+    ./lead-transfer.nix
   ];
 
   networking.hostName = "agent-sandbox";

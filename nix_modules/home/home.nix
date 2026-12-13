@@ -47,6 +47,9 @@ in
     ".local/bin/claude-nosandbox".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/claude-nosandbox";
     ".local/bin/claude-lead".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/claude-lead";
     ".local/bin/lead-vm".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/lead-vm";
+    # Signed lead transfer, Mac side (plan section 10, C2).
+    ".local/bin/lead-import".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/nix_modules/hosts/agent-sandbox/lead-transfer/lead_import.py";
+    ".local/bin/lead-seed".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/nix_modules/hosts/agent-sandbox/lead-transfer/lead_seed.py";
     ".config/claude/lead-plugin".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/lead-plugin";
   };
 

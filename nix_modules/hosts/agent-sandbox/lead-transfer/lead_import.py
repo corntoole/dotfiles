@@ -1,0 +1,305 @@
+#!/usr/bin/python3 -I
+"""lead-import: fetch a signed lead bundle into refs/remotes/lead/* (Mac).
+
+    lead-import [--dry-run] NAME          NAME is REPO-SEQ, e.g. dotfiles-3
+
+Reads NAME.bundle, NAME.manifest.json and NAME.manifest.json.sig from the
+outbox (default ~/agent-work/vm/.lead-outbox, which VM workers can write).
+Nothing there is trusted until checked:
+
+1. Copy the three files into a private temp dir (O_NOFOLLOW on every path
+   part below ~/agent-work/vm, regular files only, size limits).
+2. ssh-keygen -Y verify the manifest: allowed signers file, identity
+   lead@agent-sandbox, namespace lead-bundle.
+3. The manifest repo maps to a fixed main repo (REPOS below, not from the
+   manifest). seq must be higher than the last imported seq for that repo.
+   The bundle copy must match bundle_sha256.
+4. git bundle verify, then fetch the manifest refs only into
+   refs/lead-incoming/*, with fsck. Tips must equal the manifest ids.
+5. Every new commit (not reachable from any other ref) must have a good
+   SSH signature from the same allowed signers file (%G? == G).
+6. Then move the refs to refs/remotes/lead/* (jj shows NAME@lead). On any
+   failure, delete refs/lead-incoming/* and refuse.
+
+Every run (accepted or refused) appends one JSON line to
+~/.local/state/lead-import/import.log and sends it to `logger -t lead-import`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HOME = Path.home()
+REPOS = {
+    "dotfiles": HOME / "Projects/Git/dotfiles",
+    "skills": HOME / "Projects/personal/corntoole/skills",
+    "atelier": HOME / "Projects/personal/corntoole/atelier",
+}
+SHARE_ROOT = HOME / "agent-work/vm"
+OUTBOX_REL = ".lead-outbox"
+ALLOWED_SIGNERS = HOME / ".config/lead-import/allowed_signers"
+STATE_DIR = HOME / ".local/state/lead-import"
+IDENTITY = "lead@agent-sandbox"
+NAMESPACE = "lead-bundle"
+NAME_RE = re.compile(r"^([a-z][a-z0-9-]{0,31})-([1-9][0-9]{0,8})$")
+REF_RE = re.compile(r"^refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+LIMITS = {"manifest": 64 * 1024, "sig": 16 * 1024, "bundle": 1024 * 1024 * 1024}
+SSH_KEYGEN = "/usr/bin/ssh-keygen"
+LOGGER = "/usr/bin/logger"
+
+
+class Refused(Exception):
+    pass
+
+
+def git_env() -> dict:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
+
+
+def git(repo: Path, *args: str, allowed: Path, check: bool = True) -> subprocess.CompletedProcess:
+    argv = ["git", "-C", str(repo),
+            "-c", "core.hooksPath=/dev/null",
+            "-c", "transfer.fsckObjects=true",
+            "-c", "fetch.fsckObjects=true",
+            "-c", f"gpg.ssh.allowedSignersFile={allowed}",
+            *args]
+    return subprocess.run(argv, capture_output=True, text=True, env=git_env(), check=check)
+
+
+def open_dir_nofollow(root: Path, rel: str) -> int:
+    fd = os.open(str(root), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in Path(rel).parts:
+            nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def copy_in(dir_fd: int, name: str, dest: Path, limit: int) -> None:
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    except FileNotFoundError:
+        raise Refused(f"missing {name}")
+    except OSError as e:
+        raise Refused(f"cannot open {name}: {e.strerror}")
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused(f"{name} is not a regular file")
+        if st.st_size > limit:
+            raise Refused(f"{name} too large ({st.st_size} > {limit})")
+        with os.fdopen(os.dup(fd), "rb") as src, open(dest, "xb") as out:
+            copied = 0
+            while chunk := src.read(1 << 20):
+                copied += len(chunk)
+                if copied > limit:
+                    raise Refused(f"{name} grew past {limit}")
+                out.write(chunk)
+    finally:
+        os.close(fd)
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_manifest(mpath: Path, spath: Path, allowed: Path) -> str:
+    with open(mpath, "rb") as f:
+        r = subprocess.run([SSH_KEYGEN, "-Y", "verify", "-f", str(allowed), "-I", IDENTITY,
+                            "-n", NAMESPACE, "-s", str(spath)],
+                           stdin=f, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Refused(f"bad manifest signature: {(r.stderr or r.stdout).strip()[:300]}")
+    m = re.search(r"key (SHA256:[A-Za-z0-9+/=]+)", r.stdout + r.stderr)
+    return m.group(1) if m else "unknown"
+
+
+def load_state(state_dir: Path) -> dict:
+    try:
+        return json.loads((state_dir / "state.json").read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def save_state(state_dir: Path, state: dict) -> None:
+    tmp = state_dir / ".state.json.tmp"
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, state_dir / "state.json")
+
+
+def append_log(state_dir: Path, record: dict) -> None:
+    line = json.dumps(record, sort_keys=True)
+    fd = os.open(str(state_dir / "import.log"),
+                 os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, (line + "\n").encode())
+    finally:
+        os.close(fd)
+    if os.path.exists(LOGGER):
+        subprocess.run([LOGGER, "-t", "lead-import", "--", line[:900]], check=False)
+
+
+def check_manifest(m: object, name: str, repo_name: str, seq: int) -> dict:
+    if not isinstance(m, dict) or m.get("version") != 1:
+        raise Refused("manifest version is not 1")
+    if m.get("repo") != repo_name or m.get("seq") != seq:
+        raise Refused(f"manifest names {m.get('repo')}-{m.get('seq')}, not {name}")
+    if m.get("bundle") != f"{name}.bundle":
+        raise Refused("manifest bundle name does not match")
+    refs = m.get("refs")
+    if not isinstance(refs, dict) or not refs or len(refs) > 64:
+        raise Refused("manifest refs missing or too many")
+    for ref, sha in refs.items():
+        if not isinstance(ref, str) or not REF_RE.match(ref) or ".." in ref or ref.endswith((".lock", "/", ".")):
+            raise Refused(f"bad ref name {ref!r}")
+        if not isinstance(sha, str) or not SHA_RE.match(sha):
+            raise Refused(f"bad commit id for {ref}")
+    if not isinstance(m.get("bundle_sha256"), str) or not re.match(r"^[0-9a-f]{64}$", m["bundle_sha256"]):
+        raise Refused("bad bundle_sha256")
+    return refs
+
+
+def import_bundle(name: str, *, repos: dict, share_root: Path, outbox_rel: str, allowed: Path,
+                  state_dir: Path, dry_run: bool = False) -> dict:
+    record: dict = {"time": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "name": name, "result": "refused"}
+    state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    repo_path = None
+    incoming: list[str] = []
+    try:
+        mm = NAME_RE.match(name)
+        if not mm:
+            raise Refused("NAME must be REPO-SEQ")
+        repo_name, seq = mm.group(1), int(mm.group(2))
+        record.update(repo=repo_name, seq=seq)
+        if repo_name not in repos:
+            raise Refused(f"unknown repo {repo_name!r}")
+        repo_path = repos[repo_name]
+        if not allowed.is_file():
+            raise Refused(f"allowed signers file missing: {allowed}")
+
+        with tempfile.TemporaryDirectory(prefix="lead-import-") as td:
+            tdp = Path(td)
+            os.chmod(tdp, 0o700)
+            try:
+                dfd = open_dir_nofollow(share_root, outbox_rel)
+            except OSError as e:
+                raise Refused(f"cannot open outbox: {e.strerror}")
+            try:
+                mpath, spath, bpath = tdp / "m.json", tdp / "m.json.sig", tdp / "b.bundle"
+                copy_in(dfd, f"{name}.manifest.json", mpath, LIMITS["manifest"])
+                copy_in(dfd, f"{name}.manifest.json.sig", spath, LIMITS["sig"])
+                copy_in(dfd, f"{name}.bundle", bpath, LIMITS["bundle"])
+            finally:
+                os.close(dfd)
+
+            record["key"] = verify_manifest(mpath, spath, allowed)
+            try:
+                manifest = json.loads(mpath.read_text())
+            except ValueError:
+                raise Refused("manifest is not JSON")
+            refs = check_manifest(manifest, name, repo_name, seq)
+            record["refs"] = refs
+            last = load_state(state_dir).get(repo_name, 0)
+            if seq <= last:
+                raise Refused(f"seq {seq} is not newer than last import {last}")
+            digest = sha256(bpath)
+            record["bundle_sha256"] = digest
+            if digest != manifest["bundle_sha256"]:
+                raise Refused("bundle sha256 does not match the signed manifest")
+
+            r = git(repo_path, "bundle", "verify", str(bpath), allowed=allowed, check=False)
+            if r.returncode != 0:
+                raise Refused(f"git bundle verify failed: {r.stderr.strip()[:300]}")
+
+            refspecs = []
+            for ref in refs:
+                short = ref[len("refs/heads/"):]
+                incoming.append(f"refs/lead-incoming/{short}")
+                refspecs.append(f"+{ref}:refs/lead-incoming/{short}")
+            r = git(repo_path, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+                    str(bpath), *refspecs, allowed=allowed, check=False)
+            if r.returncode != 0:
+                raise Refused(f"git fetch failed: {r.stderr.strip()[:300]}")
+            for ref, sha in refs.items():
+                got = git(repo_path, "rev-parse", "--verify",
+                          f"refs/lead-incoming/{ref[len('refs/heads/'):]}^{{commit}}",
+                          allowed=allowed).stdout.strip()
+                if got != sha:
+                    raise Refused(f"{ref} tip {got[:12]} is not the signed {sha[:12]}")
+
+            new = git(repo_path, "rev-list", *incoming, "--not", "--exclude=refs/lead-incoming/*",
+                      "--all", allowed=allowed).stdout.split()
+            record["new_commits"] = len(new)
+            bad = []
+            for c in new:
+                st = git(repo_path, "log", "-1", "--format=%G?", c, allowed=allowed).stdout.strip()
+                if st != "G":
+                    bad.append(f"{c[:12]}={st or '?'}")
+            if bad:
+                raise Refused("commits without a good lead signature: " + ", ".join(bad[:10]))
+
+            if dry_run:
+                record["result"] = "dry-run ok"
+            else:
+                for ref, sha in refs.items():
+                    git(repo_path, "update-ref", f"refs/remotes/lead/{ref[len('refs/heads/'):]}", sha,
+                        allowed=allowed)
+                state = load_state(state_dir)
+                state[repo_name] = seq
+                save_state(state_dir, state)
+                record["result"] = "accepted"
+    except Refused as e:
+        record["reason"] = str(e)
+    finally:
+        if repo_path is not None:
+            for ref in incoming:
+                git(repo_path, "update-ref", "-d", ref, allowed=allowed, check=False)
+        append_log(state_dir, record)
+    return record
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="lead-import", description=__doc__.splitlines()[0])
+    ap.add_argument("name", help="REPO-SEQ, as printed by lead-export")
+    ap.add_argument("--dry-run", action="store_true", help="check everything, move no refs")
+    a = ap.parse_args(argv)
+    if shutil.which("git") is None:
+        print("lead-import: git not found", file=sys.stderr)
+        return 2
+    rec = import_bundle(a.name, repos=REPOS, share_root=SHARE_ROOT, outbox_rel=OUTBOX_REL,
+                        allowed=ALLOWED_SIGNERS, state_dir=STATE_DIR, dry_run=a.dry_run)
+    if rec["result"] == "refused":
+        print(f"lead-import: REFUSED {a.name}: {rec.get('reason')}", file=sys.stderr)
+        return 1
+    print(f"lead-import: {rec['result']} {a.name} key={rec.get('key')} new_commits={rec.get('new_commits')}")
+    for ref, sha in rec.get("refs", {}).items():
+        print(f"  {ref[len('refs/heads/'):]}@lead = {sha[:12]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
