@@ -241,64 +241,74 @@ any jj or git command runs in that repo:
 - `~/lead-work/.claude` if a session ever ran with cwd `~/lead-work`
 - empty `sbxprobe` jj commits: `jj abandon 'description(exact:"sbxprobe\n") & empty()'`
 
-## 10. Option C design: lead in a VM (draft, needs user decisions)
+## 10. Option C design: lead in a VM
 
-### 10.1 Facts found
+### 10.1 Facts (spike C0, 2026-12-12, in `agent-sandbox`, cleaned up)
 
-- `rex` talks to the Rex server through the Unix socket in `REX_SERVER`
-  (`~/Library/Application Support/rex/server.sock`). The `rex` binary is
-  Mach-O arm64. A Linux VM cannot run it, and an isolated VM cannot reach the
-  socket.
-- Raw Rex access is host code execution (`rex run`, `rex do` with Lua,
-  `rex send` to any pane, `rex api`). So a VM lead with raw Rex access is not
-  sandboxed. Rex access must go through a host broker with fixed operations.
-- `memo` is one Python script plus `~/.optmem/memory`.
-- `agent-sandbox` egress already allows `api.anthropic.com`.
+- Rex has Linux builds. Flake `https://pkgs.superlogical.com/rex/nix/stable.tar.gz`
+  gives `packages.aarch64-linux.rex` (1.0.1), `nixosModules.default`
+  (`services.rex`, `services.rex.loginServer`) and `homeManagerModules.default`.
+  One binary is client and server. (The first draft said a Linux VM cannot run
+  Rex. That was wrong.)
+- A Rex connection can do anything its server account can. No read-only mode,
+  no per-session scope. So the lead must never reach the **Mac** Rex server
+  (`REX_SERVER` Unix socket). A Rex server **inside** the VM is safe: its panes
+  run in the VM.
+- C0-1 PASS: the Rex server runs in the OrbStack isolated NixOS container.
+- C0-2 PASS: `rex login-server --pam=false` with accounts
+  `{"agent":{"principals":["peer:1500"]}}` and an extra Unix listener owned by
+  user `lead` (uid 1500): `lead` gets "acting as agent", panes run as uid 501,
+  and `agent` cannot read `/home/lead` (mode 700). The login server refuses a
+  locked account: `agent` needs password `*` (no login), not `!`.
+- C0-3 PASS: the virtiofs `/work` mount shows files as owned by the caller.
+  `lead` and `agent` can both read and write it.
+- C0-4 PASS: the Mac `rex` 0.1.0-preview.25 (api 24) lists and queries the VM
+  server 1.0.1 (api 31) over OrbStack SSH (`-S ssh://<alias>/<socket>`, alias
+  for `lead@agent-sandbox` on `127.0.0.1:32222` with the OrbStack ProxyCommand).
+  OrbStack SSH forwarding reaches the socket as uid 0, so the policy needs
+  `peer:0` -> `agent` for the user's view. The Mac Rex app needs the same
+  alias in `~/.ssh/config` (the OrbStack `Include` is not there now).
+- `mac` (macctl) in the isolated VM fails ("dial: no such file").
 
-### 10.2 Proposed design
+### 10.2 Design (revised after C0)
 
-1. **VM.** New OrbStack isolated machine `lead-sandbox` (NixOS 25.11,
-   `nixpkgs-sandbox`, Squid egress like `agent-sandbox`). Separate from
-   `agent-sandbox`, so workers cannot write lead state.
-2. **Mounts.** `~/agent-work/vm` at `/work` (patch export/collect, as today;
-   still untrusted), `~/lead-vm/rpc` at `/rpc` (broker queue),
-   `~/lead-vm/outbox` at `/outbox` and `~/lead-vm/inbox` at `/inbox`
-   (git bundles). No other host path.
-3. **Repos.** The lead keeps its own jj clones on the VM disk, seeded from git
-   bundles that the host writes to `inbox`. The lead commits there.
-   `lead-export` writes bundles to `outbox`. The user runs `lead-import` on the
-   Mac: `git bundle verify`, then fetch into `refs/remotes/lead/*` only. jj
-   shows `feat-sandboxing@lead`. No host process runs code or reads config
-   from a VM-written repo.
-4. **Rex broker.** Host daemon `rex-broker` (`/usr/bin/python3 -I`, launchd
-   agent from home-manager) reads JSON requests from `~/lead-vm/rpc`, checks a
-   fixed schema, and runs fixed `rex` commands. Operations: `launch` (a fixed
-   preset: Pi worker or Claude judge, always `orb run -m agent-sandbox -u agent
-   -w /work/...`), `send` and `send-key` (enter, escape, ctrl-c) to panes that
-   the broker made, `capture` of those panes, `close`, and `vm-run` (argv in
-   `agent-sandbox`, with the `lead-vm` argument checks). No `run`, `do`, `api`,
-   or other panes. This replaces "rex is a full bypass" (section 3).
-5. **Judges.** Claude judges run in `agent-sandbox` (needs a Claude login
-   there) and read a diff file that the lead exports. No host judges.
-6. **Tests.** Worker code is tested in `agent-sandbox` through broker `vm-run`,
-   never in `lead-sandbox`.
-7. **Policy.** Claude Code managed settings in `/etc/claude-code/` inside the
-   VM (root-owned, from the flake): sandbox on, deny list, atelier rules as
-   managed CLAUDE.md, rex-team skill read-only. The lead cannot change them.
-8. **Egress of lead-sandbox.** `api.anthropic.com` and the Claude login hosts
-   only. No git hosts (bundles only).
-9. **memo.** Per E15: the VM gets a copy of the memo script and its own store,
-   seeded from `~/.optmem/memory`. No host process reads the VM store.
-10. **Host D4d.** Keep it as a fallback for host sessions. No D4e.
-11. **Login.** The user runs `claude` login in each VM. The lead does not
-    answer login or trust prompts.
+1. **One VM, two users.** `agent-sandbox` keeps user `agent` (uid 501,
+   workers, judges, tests, egress chain). New user `lead` (uid >= 1000, home
+   700): Claude, memo, jj clones. Own nftables egress chain for `lead`:
+   `api.anthropic.com` and Claude login hosts only.
+2. **Rex in the VM.** `services.rex.loginServer` with `pam = false`. Accounts:
+   `agent` <- `peer:<lead uid>`, `peer:0`. No account for `lead` or `root`.
+   `agent` gets `hashedPassword = "*"`. The lead uses normal `rex` against the
+   login server socket. All panes run as `agent` in the VM. The Mac Rex server
+   is not reachable. No host broker.
+3. **User view.** Mac Rex app "Add Remote Host" with an SSH alias for the VM.
+4. **Repos.** `lead` keeps jj clones in its home, seeded from git bundles.
+   `lead-export` writes bundles; the user runs `lead-import` on the Mac
+   (`git bundle verify`, fetch into `refs/remotes/lead/*` only). Any extra
+   virtiofs mount is writable by both uids, so the transfer path is open
+   (see 10.4).
+5. **Policy.** Claude Code managed settings in `/etc/claude-code/` (root, from
+   the flake): sandbox on, deny list, atelier rules as managed CLAUDE.md,
+   rex-team skill read-only.
+6. **Judges and tests** run as `agent` (Claude login for `agent`).
+7. **memo.** Copy of the script and its own store in `/home/lead` (E15).
+8. **Host D4d** stays as a fallback for Mac sessions. No D4e.
+9. **Login.** The user logs in to Claude as `lead` and as `agent`.
 
 ### 10.3 Slices
 
 | Id | Repo | Content |
 |---|---|---|
-| C1 | dotfiles | `nixosConfigurations.lead-sandbox`: user, egress, tools, managed settings, memo, rules and skill. |
-| C2 | skills | `rex-broker` (host) and `rexq` client (VM), schema, tests. |
-| C3 | dotfiles | `lead-seed`, `lead-export`, `lead-import` (bundles). |
-| C4 | skills | rex-team "VM lead" mode: `rexq` instead of `rex`, result files under `/work/runs`. |
-| C5 | dotfiles | Probes (broker refusals, mounts, egress, bundle import), then Opus review at effort high. |
+| C1 | dotfiles | `agent-sandbox`: user `lead`, Rex input and login server, lead egress chain, managed settings, memo. |
+| C2 | dotfiles | `lead-seed`, `lead-export`, `lead-import` (bundles); SSH alias for the Rex app. |
+| C3 | skills | rex-team "VM lead" mode: login-server socket, `/work` paths, no `orb run` (already in the VM). |
+| C4 | dotfiles | Probes (lead cannot reach Mac Rex, egress, `agent` cannot read lead home, bundle import), then Opus review at effort high. |
+
+### 10.4 Open points
+
+- Bundle transfer: every virtiofs mount is writable by both uids. Options: the
+  lead signs bundles (key in `/home/lead`) and `lead-import` checks the
+  signature, or the Mac pulls with `orb run -u lead cat` into a Mac-only dir.
+- A worker (`agent`) can drive every `agent` pane, judges included. Same as
+  today.
+- Mac client api 24 vs server api 31 worked for `ls` and `whoami`; check the GUI.
