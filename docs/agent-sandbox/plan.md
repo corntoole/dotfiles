@@ -1133,3 +1133,28 @@ Causes of the two fails, and the fix (Mac lead):
    read-only command. The probe now uses `touch`.
 3. The lead probe failed on `claude-code-url-handler.desktop`, which Claude
    Code writes at each interactive start. The probe accepts that one file.
+
+### 10.29 Review C11 (Opus, effort medium, as judge): PASS (2026-12-14)
+
+Report: `reviews/c11-opus-medium-adversary.md` (sha256 = judge file).
+No blocker, MAC-PATH: none found. C10 B1 is fixed. The user's exit rule is
+met: project work starts in the sandbox. No C12 for these findings.
+
+Known risks (the Mac lead checked M2 and M3 in the code):
+
+- M1: a repo `.git/config` with `.git/info/attributes` (filter, diff.external)
+  can run lead code in a later session, possibly with no prompt (`git status`,
+  `git diff`; not tested live).
+- M2: a linked repo folder or linked `.jj` skips the repo jj config cleanup.
+- M3: the SENSITIVE list of `lead-import` can miss a path (letter case, `..`
+  through a link, a link that is not in the incoming tips). Fixed in
+  the commit "fix review C11 M3": names compare as APFS does, links resolve
+  one component at a time, and links come from the tips, HEAD, local and lead refs, and the
+  main checkout.
+- m1-m6: see the report.
+
+Working rule that follows from M3 and m1: on the Mac, read the whole diff of
+each import, not only the SENSITIVE list, before a merge or a run.
+
+Backlog, in order of value: M1, M2, then the probe defect (accept
+`id -un`), then m1-m6 and docs D1-D9. (M3 is done: see above.)
