@@ -4,6 +4,8 @@
 #   orb run -m agent-sandbox -u root bash /root/vm-lead-env-probe.sh
 # (install a root-owned copy first; check the hash).
 # Root only reads /proc; lead files are made and removed as lead.
+# lead-claude (C10 S4) kills EVERY lead process before it starts: close the
+# lead session first; this probe ends it.
 # It puts hostile lead files in place (~/.bash_profile, ~/.bashrc,
 # ~/.profile, ~/.bash_login), starts lead-claude as root with a hostile
 # environment, then reads the uid, env and cwd of the live Claude process

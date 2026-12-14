@@ -93,6 +93,11 @@ let
   # be lead-writable (review C6 M1).
   leadSession = "/var/lib/lead-start";
 
+  # Managed PreToolUse hook (review C9 m1): denies Edit, Write, NotebookEdit,
+  # MultiEdit when the realpath of the target is under a denied path. Store
+  # file, root-owned, absolute paths only.
+  writeGuard = "${pkgs.python3}/bin/python3 -I ${./lead-write-guard.py}";
+
   # No subuid/subgid ranges: user namespaces with other uids would leave the
   # per-uid nft rules (review C5 M3). egress.nix also drops uids >= 1000
   # that have no role.
@@ -129,7 +134,34 @@ let
         lead-claude "$@")
       case "$(${pkgs.coreutils}/bin/id -u)" in
         0)
-          exec ${pkgs.util-linux}/bin/setpriv --reuid=${toString leadUid} --regid=${toString leadUid} --init-groups -- "''${start[@]}" ;;
+          # End every old lead process first (review C9 m4): a daemon from an
+          # earlier session has the same uid and could ptrace the new Claude
+          # or rewrite its shell snapshot. This stops EVERYTHING that runs as
+          # uid lead: a running lead Claude session (and its Bash children),
+          # the lead's rex client processes and panes it started from the VM,
+          # setsid daemons, `orb run -u lead` shells. It does not stop agent
+          # or judge processes (other uids; their rex panes keep running) or
+          # root. Not a per-session scope: a scope would not end sessions that
+          # started before this unit existed.
+          for _ in 1 2 3 4 5; do
+            ${pkgs.procps}/bin/pkill -KILL -u ${toString leadUid} || true
+            ${pkgs.coreutils}/bin/sleep 0.2
+            ${pkgs.procps}/bin/pgrep -u ${toString leadUid} >/dev/null || break
+          done
+          if ${pkgs.procps}/bin/pgrep -u ${toString leadUid} >/dev/null; then
+            echo "lead-claude: lead processes still running, not starting" >&2
+            exit 1
+          fi
+          # Groups: the lead gid and lead-sign only (the signer socket is
+          # 0660 root:lead-sign; jj signing and lead-export need it). Not
+          # --init-groups (review C9 m3). No caps, no new privileges (no
+          # setuid or file-cap wrapper is needed: the lead uses rex, jj, lead-export
+          # and the signer over sockets and files only; /run/wrappers holds
+          # su, mount, fusermount, newuidmap and the like, none used, and
+          # no subuid ranges exist).
+          exec ${pkgs.util-linux}/bin/setpriv --reuid=${toString leadUid} --regid=${toString leadUid} \
+            --groups=${toString leadUid},lead-sign --inh-caps=-all --bounding-set=-all --no-new-privs \
+            -- "''${start[@]}" ;;
         ${toString leadUid})
           if [ "''${LEAD_CLAUDE_ALLOW_LEAD:-}" != 1 ]; then
             echo "lead-claude: start it as root: orb run -m agent-sandbox -u root lead-claude" >&2
@@ -290,6 +322,10 @@ in
   # auto mode a Bash command may run without a prompt (review C5 M2).
   environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
     allowManagedHooksOnly = true;
+    hooks.PreToolUse = [{
+      matcher = "Edit|Write|NotebookEdit|MultiEdit";
+      hooks = [{ type = "command"; command = writeGuard; }];
+    }];
     allowedMcpServers = [ ];
     # No auto memory for any Claude in the VM (review C7 M1). The env key
     # covers a Claude that did not get claudeEnv.

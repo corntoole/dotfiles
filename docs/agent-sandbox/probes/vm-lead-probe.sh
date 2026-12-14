@@ -164,7 +164,12 @@ if [ "$me" = 1001 ]; then
   # checked by vm-lead-env-probe.sh.
   check "lead-claude starts from env -i"        grep -q "/bin/env -i HOME=/home/lead USER=lead LOGNAME=lead" "$(command -v lead-claude)"
   check "lead-claude bash --noprofile --norc"   grep -q "bash --noprofile --norc -c" "$(command -v lead-claude)"
-  check "lead-claude drops root with setpriv"   grep -q "setpriv --reuid=1001 --regid=1001 --init-groups" "$(command -v lead-claude)"
+  check "lead-claude drops root with setpriv"   grep -q "setpriv --reuid=1001 --regid=1001" "$(command -v lead-claude)"
+  check "setpriv: no --init-groups"             bash -c '! grep -q -- "--init-groups" "$1"' _ "$(command -v lead-claude)"
+  check "setpriv: lead gid and lead-sign only"  grep -q -- "--groups=1001,lead-sign " "$(command -v lead-claude)"
+  check "setpriv: no caps, no new privileges"   grep -q -- "--inh-caps=-all --bounding-set=-all --no-new-privs" "$(command -v lead-claude)"
+  check "lead-claude ends old lead processes"   grep -q "pkill -KILL -u 1001" "$(command -v lead-claude)"
+  check "managed write-guard hook"              grep -q "lead-write-guard.py" /etc/claude-code/managed-settings.json
   check "no lead memory files"                  no_memory
   check "~/.claude 0700"                        [ "$(stat -c %a ~/.claude)" = 700 ]
   check "start dir root-owned 0555"             [ "$(stat -c %a:%U /var/lib/lead-start)" = 555:root ]
