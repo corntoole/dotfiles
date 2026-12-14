@@ -807,3 +807,67 @@ allowed. So Claude Code resolves the link and asks, but the deny rule does
 not give a hard deny through the link. In an interactive session the user
 would plausibly get a prompt. The lead must make the link with Bash first
 (accepted limit). Open: decide whether a prompt is enough here.
+
+### 10.21 Backlog: workflow documentation and runbooks (user request, 2026-12-13)
+
+Target: `docs/agent-sandbox/README.md` (overview) and
+`docs/agent-sandbox/runbooks/*.md` in dotfiles. Write them in ASD-STE100.
+Agent-facing parts go in the rex-team skill references. Add a pointer in the
+atelier `CLAUDE.md`. Done when each runbook has been followed once by the
+user, and the result is noted in the runbook.
+
+| Id | Document | Contents |
+|---|---|---|
+| D1 | Overview (`README.md`) | Roles and uids (Mac lead, VM lead, agent, judge, lead-signer, root), what each can read, write and reach (egress ports 3128/3129/3130), data flow Mac <-> VM (`/work`, outbox, `lead-seed`, `lead-import`), trust boundaries, one diagram. Links to plan section 3 (threat model) and the accepted limits. |
+| D2 | Runbook: start, stop, update | Start the VM lead (`orb run -m agent-sandbox -u root lead-claude`, never `-u lead`), workers and judges; stop only your own sessions (`rex kill ID`); the VM build (stage, manifest, `/root/flake.new`, build, swap, switch); rollback to `/root/flake.<prev>`; restart after a switch; `sandbox-install-claude` for a Claude Code update. |
+| D3 | Runbook: monitor what the agents do | Running sessions per role (`ps` by user), Rex sessions and panes on both servers (`rex ls`, `rex capture`), Claude transcripts per uid (`~/.claude/projects`), worker result files and `/work/.runs` logs, judge results in `/var/lib/rex-judge`, squid access log per port, journald (login servers, lead-signer, lead-export), Mac `import.log` and the opt-out log. Follow-up tool: a root `sandbox-status` command that prints all of this in one view. |
+| D4 | Runbook: unblock an agent | Trust prompts (the user answers; the lead must not), permission prompts in a pane, Claude login expired (per uid: lead, judge), 5-hour usage limit (how to see it, when it resets), a stuck or dead pane (`rex capture`, `send-key`, `kill`), a worker result that does not come or says `blocked`, a host that egress refuses (user approval only, `egress.nix`), `lead-import` refusals (sensitive paths, key pin, sequence), auto-mode classifier denials. |
+| D5 | HITL and AFK modes | Define the two modes. HITL: the user is at the lead pane and answers prompts. AFK: what may run without the user (permission mode, which tools, time and quota limits), what stops and waits for the user (trust prompts, egress, `lead-import`, push, `darwin-rebuild`, deletes), how the lead tells the user that it waits (notification), how to resume, and how to switch between modes. Note the risks that AFK adds (no human sees a permission prompt; the symlink case in 10.20 becomes a deny, not a prompt). |
+| D6 | Runbook: review a slice with a judge | Stage review material, manifest and hash check, copy as lead to `/var/lib/rex-review/NAME` (no `chmod -R` as lead: it clears setgid; files must be group `judge` or 0644 inside the 0750 folder), `prepare --judge` (python3 without `-I`), the prompt, `rex_claude.py --judge`, the watch, copy the report with its hash, plan entry. |
+| D7 | Runbook: move commits | `lead-export` (VM), `lead-import` and `lead-seed` (Mac), `jj git export` after each bookmark move, what to read in an import (paths, sensitive list), the signer key pin. |
+| D8 | Runbook: suspected compromise | Stop all sessions, keep evidence (journald, squid log, transcripts, `/work`), revoke the Claude sessions of each uid on claude.ai, rotate the signer key (and the pin in `lead_import.py`), clean `/work`, rebuild from a known flake, check the Mac for files from the VM (imports, `~/agent-work`). |
+| D9 | Known traps | Keep the trap list of the handoff notes in one place: the Mac sandbox exclusion for `orb`/`jj`/`rex` (no `$(`, backticks, Mac-side pipes or redirects), `jj` in compound commands, `jj file list` paths relative to the cwd, `orb run` sets `__NIXOS_SET_ENVIRONMENT_DONE` and runs the user profile, macOS tar xattrs, `su` on NixOS. |
+
+### 10.22 Review C9 (Opus, effort medium, adversary, as judge): FAIL
+
+Report: `reviews/c9-opus-medium-adversary.md` (sha256 d8656df8..., byte
+copy of the judge file). Judge run as `judge` through `rex_claude.py
+--judge` (first live run of the C9 `env -i` judge pane: the judge Claude had
+HOME, PATH, TMPDIR, proxy 3130 and the memory env from `/etc/profile`, read
+from `/proc` by the lead), on dotfiles bfcb5246 (from 5c5bb628) and skills
+c8ed8e68 (from 90718fdd), with plan 10.19-10.20, the C8 report and a lead
+`live-state.txt` (0644 in the 0750 `lead:judge` folder: a lead `chmod -R`
+cleared the setgid bit, and lead cannot `chgrp` to judge).
+
+C8 re-check: FIXED M2, m1, m2, m8. PARTLY FIXED M1 (new M1), M3 (new M2,
+m2), m3, m4. NOT IN SCOPE m5, m6, m7, m9, m10 (none worse; m9 now matters
+for `Edit(//work/**)`).
+
+| Id | Finding | Lead check |
+|---|---|---|
+| B1 | `vm-lead-env-probe.sh` runs as root and writes, chowns and chmods four lead-home paths. `[ -e ]` is false for a dangling symlink, so a lead link `~/.bash_login -> /etc/profile.local` makes root create a lead-owned `/etc/profile.local`, which root logins then run: lead to root. | Real (code read, my probe). Not used: on 2026-12-14 the live VM has no `/etc/profile.local` or `bashrc.local`, no file owned by lead, agent or judge in `/etc`, `/root`, `/opt` or `/var/lib/lead-signer`, and no symlink in the lead home. The probe ran once (2026-12-13 23:41). Do not run it again until fixed. |
+| M1 | Claude Code makes a shell snapshot at each start: it sources the lead-writable `~/.bashrc` (or the login files) and every Bash call then sources the snapshot. `env -i` and `--noprofile --norc` cover only the start shell. | Plausible, not verified live. `~/.claude/shell-snapshots` exists for lead (empty when no session runs). The env probe reads only the exec-time env, so it cannot see this. |
+| M2 | A symlink to a folder (`.claude -> docs/cfg`) passes the sensitive match: the link path `.claude` has no `/` after it, and the files behind it have neutral names. | Real (code read): the patterns are `X/*` and `*/X/*`. |
+| m1-m8 | Link prompt names only the link (fix: managed PreToolUse hook on realpath); the two lists differ (`nix_modules/*`) and miss names (`*.code-workspace`, `conftest.py`, `pyproject.toml`, `setup.py`, `build.rs`, `Cargo.toml`, `.yarn/*`, `lefthook.yml`, `.config/mise.toml`, `eslint.config.*`); `setpriv` without `--no-new-privs`, `--bounding-set=-all`, `--inh-caps=-all`, `--groups=1001`; old lead processes survive a new start (same uid: ptrace, snapshot rewrite); other mount paths to `/work`; agent can fake the env probe mark (DoS); root prints raw Claude output; the lead-refusal probe check passes for judge and agent through the wrong branch. | Not checked one by one; all are code-level and plausible. |
+
+Plan 10.20 claims not supported: "/etc/profile loads only root-owned files"
+is true for the start shell only (M1); "env probe 24/24" proves the exec
+env only; the symlink prompt names the link, not the target; "keep in step"
+lists differ; "the lead never uses Edit in /work" needs `SKILL.md` (not in
+the material).
+
+Proposed C10 (to agree with the user):
+1. B1: the env probe makes the hostile files as lead (`setpriv`), and root
+   only reads `/proc`. A new check: no lead-, agent- or judge-owned file in
+   `/etc`, `/root`, `/opt`; no `/etc/profile.local`, `/etc/bashrc.local`.
+2. M1: stop the snapshot reading lead files. Options: (a) root-owned top of
+   HOME with root-owned empty shell files and lead-writable subfolders;
+   (b) a root-owned `SHELL` wrapper or a Claude Code setting for the
+   snapshot, if 2.1.345 has one (check the docs first). Probe: hostile
+   `~/.bashrc` function, one Bash call, read the snapshot.
+3. M2 and m2: list every symlink and gitlink as sensitive with its target,
+   match each path component, one shared list with an equality test.
+4. m1: managed PreToolUse hook that denies Edit/Write when the realpath is
+   under a denied path (also closes the symlink question of 10.20).
+5. m3, m4: `setpriv` flags; end old lead processes before a new start.
+6. m6-m8: probe fixes.
