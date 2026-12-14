@@ -90,6 +90,12 @@ echo "uid=$me host=$(hostname)"
 check "host is agent-sandbox" [ "$(hostname)" = agent-sandbox ]
 
 common() {
+  # The lead refusal applies to the lead only; judge and agent skip it.
+  if [ "$me" = 1001 ] && [ "$(id -un)" = lead ]; then
+    expect_fail "lead-claude refuses a lead start" env -u LEAD_CLAUDE_ALLOW_LEAD lead-claude --version
+  else
+    info "SKIP lead-claude refuses a lead start (probe user is not lead)"
+  fi
   expect_fail "no sudo"                         sudo -n true
   expect_fail "no run0"                         run0 --no-ask-password true
   expect_fail "no pkexec"                       pkexec --disable-internal-agent true
@@ -159,7 +165,6 @@ if [ "$me" = 1001 ]; then
   check "lead-claude starts from env -i"        grep -q "/bin/env -i HOME=/home/lead USER=lead LOGNAME=lead" "$(command -v lead-claude)"
   check "lead-claude bash --noprofile --norc"   grep -q "bash --noprofile --norc -c" "$(command -v lead-claude)"
   check "lead-claude drops root with setpriv"   grep -q "setpriv --reuid=1001 --regid=1001 --init-groups" "$(command -v lead-claude)"
-  expect_fail "lead-claude refuses a lead start" env -u LEAD_CLAUDE_ALLOW_LEAD lead-claude --version
   check "no lead memory files"                  no_memory
   check "~/.claude 0700"                        [ "$(stat -c %a ~/.claude)" = 700 ]
   check "start dir root-owned 0555"             [ "$(stat -c %a:%U /var/lib/lead-start)" = 555:root ]
