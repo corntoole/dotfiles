@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import subprocess
 import sys
@@ -124,6 +125,39 @@ class Case(unittest.TestCase):
         self.run_setup()
         self.assertEqual(open(self.p(".claude", ".claude.json")).read(), "new")
         self.assertEqual(open(self.quarantined()[".claude.json"]).read(), "old")
+
+    def test_home_closed_when_quarantine_open_fails(self):
+        os.chmod(self.home, 0o777)
+        self.q = os.path.join(self.t.name, "nope", "quarantine")
+        r = self.run_setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(os.stat(self.home).st_mode & 0o777, 0o750)
+
+    def test_home_closed_when_migration_fails(self):
+        os.chmod(self.home, 0o777)
+        os.mkdir(self.p(".claude"))
+        with open(self.p(".claude.json"), "w") as f:
+            f.write("cfg")
+        # A quarantine on a file path fails the run; the home is closed first.
+        with open(self.q, "w") as f:
+            f.write("x")
+        r = self.run_setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(os.stat(self.home).st_mode & 0o777, 0o750)
+
+    def test_entry_gone_between_listdir_and_lstat(self):
+        spec = importlib.util.spec_from_file_location("lhs", SCRIPT)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        real = os.listdir
+        os.listdir = lambda fd: real(fd) + ["ghost", ".bashrc-ghost"]
+        try:
+            sys.argv = ["x", "--home", self.home, "--quarantine", self.q, "--no-root"]
+            self.assertEqual(m.main(), 0)
+        finally:
+            os.listdir = real
+        self.assertEqual(self.quarantined(), {})
+        self.assertTrue(os.path.isdir(self.p(".claude")))
 
     def test_nothing_deleted(self):
         names = [".bash_history", ".npm-global", ".tmp.bak-1", ".claude.json"]

@@ -75,8 +75,34 @@ let
   # (nothing written at the top of the root-owned HOME). The shell is pinned
   # to a store path (CLAUDE_CODE_SHELL, SHELL): a lead-owned settings.json
   # env cannot override managed settings or the process env that way.
+  # One let value per pinned value: claudeEnv and the managed env below use
+  # the same text.
   bashShell = "${pkgs.bashInteractive}/bin/bash";
-  claudeEnv = "export PATH=${fixedPath} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=/home/lead/.claude CLAUDE_CODE_SHELL=${bashShell} SHELL=${bashShell}";
+  noUserSite = "1";
+  # claudeEnv is for the lead's Claude only. HOME, TMPDIR and
+  # CLAUDE_CODE_TMPDIR are here and NOT in the managed env: managed settings
+  # apply to every Claude in the VM (lead and judge) and these differ per
+  # role (judge: /home/judge, /home/judge/.tmp).
+  claudeEnv = "export PATH=${fixedPath} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=/home/lead/.claude CLAUDE_CODE_SHELL=${bashShell} SHELL=${bashShell} PYTHONNOUSERSITE=${noUserSite} HOME=/home/lead TMPDIR=${leadTmp} CLAUDE_CODE_TMPDIR=${leadClaudeTmp}";
+
+  # Review C10 B1 (plan 10.26): ~/.claude is lead-writable, and one approved
+  # Bash call could plant settings.json, CLAUDE.md, a skill and more that
+  # every later session loads. lead-claude (as root) therefore cleans
+  # ~/.claude at each start (lead-home-setup.py --claude-dir). With
+  # claudeDirSticky the folder is also root:lead 01770 with root-owned
+  # placeholders for the steering names, so lead cannot recreate them during
+  # a session. Research F1 found no proof that Claude Code works with a
+  # sticky root-owned config folder: the Mac lead tests it live and sets this
+  # to false if Claude fails; the start-time quarantine alone is then the fix
+  # (a planted file works only within the session that planted it).
+  claudeDirSticky = true;
+  # Managed allow rule of the judge's publish command (was the judge pane's
+  # --allowedTools rule). Nix copies ./lead-skills/rex-team to the store; this
+  # is the same path as environment.etc."lead/skills/rex-team" resolves to,
+  # and rex_claude.py builds the text from DEFAULT_WORKER_RESULT.resolve()
+  # and JUDGE_PYTHON (/run/current-system/sw/bin/python3).
+  systemPython = "/run/current-system/sw/bin/python3";
+  judgePublishRule = "Bash(${systemPython} -I ${./lead-skills/rex-team}/scripts/worker_result.py publish:*)";
   initEnv = "export PATH=${fixedPathTail} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1";
 
   # Lead scratch folder: not a dot folder, so the Write tool can use it
@@ -117,6 +143,14 @@ let
     "--home /home/lead --quarantine /var/lib/lead-quarantine"
     "--lead-uid ${toString leadUid} --lead-gid ${toString leadUid}"
     "--setpriv ${pkgs.util-linux}/bin/setpriv --env ${pkgs.coreutils}/bin/env"
+  ];
+
+  # Root-owned ~/.claude at each lead-claude start (review C10 B1).
+  leadClaudeDirSetup = lib.concatStringsSep " " [
+    "${pkgs.python3}/bin/python3 -I ${./lead-home-setup.py}"
+    "--claude-dir /home/lead/.claude --quarantine /var/lib/lead-quarantine"
+    "--lead-uid ${toString leadUid} --lead-gid ${toString leadUid}"
+    (lib.optionalString claudeDirSticky "--sticky")
   ];
 
   # No subuid/subgid ranges: user namespaces with other uids would leave the
@@ -173,6 +207,14 @@ let
             echo "lead-claude: lead processes still running, not starting" >&2
             exit 1
           fi
+          # Clean ~/.claude as root (review C10 B1): only what Claude writes
+          # itself stays, the rest goes to the quarantine, skills is made
+          # fresh, projects/*/memory and settings go. Fail closed: Claude
+          # does not start when this fails.
+          if ! ${leadClaudeDirSetup}; then
+            echo "lead-claude: cleaning /home/lead/.claude failed, not starting" >&2
+            exit 1
+          fi
           # Groups: the lead gid and lead-sign only (the signer socket is
           # 0660 root:lead-sign; jj signing and lead-export need it). Not
           # --init-groups (review C9 m3). No caps, no new privileges (no
@@ -189,6 +231,7 @@ let
             echo "  (orb run -u lead runs the lead-writable ~/.bash_profile first; review C8 M1)" >&2
             exit 1
           fi
+          echo "lead-claude: WARNING: started as lead; /home/lead/.claude was NOT cleaned (needs root)" >&2
           exec "''${start[@]}" ;;
         *)
           echo "lead-claude: run as root or lead" >&2
@@ -257,12 +300,15 @@ in
     "d /home/lead 0750 root lead -"
     "z /home/lead 0750 root lead -"
     "z /home/judge 0700 judge judge -"
-    "d /home/lead/.claude 0700 lead lead -"
-    "z /home/lead/.claude 0700 lead lead -"
-    "d /home/lead/.claude/skills 0700 lead lead -"
-    # The skill link is put back at each boot (review C5 M2). The target is
-    # root-owned; Edit on ~/.claude is denied below.
-    "L+ /home/lead/.claude/skills/rex-team - - - - /etc/lead/skills/rex-team"
+    # ~/.claude (review C10 B1): leadHome makes the folder when missing and
+    # lead-claude (root, at each start) owns its content and its skills
+    # folder with the rex-team link, so tmpfiles makes no folder or link
+    # there (a lead-owned skills folder and a boot-time link would fight the
+    # root-owned one). Only the mode is reset at boot, to the value the
+    # --claude-dir mode sets, so the two do not disagree.
+    (if claudeDirSticky
+     then "z /home/lead/.claude 1770 root lead -"
+     else "z /home/lead/.claude 0700 lead lead -")
   ];
   system.activationScripts.leadHome = {
     deps = [ "users" "groups" ];
@@ -339,13 +385,20 @@ in
 
   # rex-team skill for the lead, root-owned, from a reviewed copy in this
   # repo (review C4 M3). Edits in ~/repos/skills do not change it. The link
-  # in ~/.claude/skills comes from tmpfiles (above).
+  # in ~/.claude/skills is made by lead-claude at each start (above).
   environment.etc."lead/skills/rex-team".source = ./lead-skills/rex-team;
 
   # Managed Claude Code policy for every Claude in this VM. Root-owned. The VM
   # is the sandbox; this keeps prompts on, allows only managed hooks, and
   # makes the Edit tools refuse the files that steer the next session, and
-  # allows no MCP servers. Limit: Bash can still write these files, and in
+  # allows no MCP servers.
+  # Review C10 B1: user, project, local and --settings permission rules and
+  # --allowedTools rules are ignored (allowManagedPermissionRulesOnly), no
+  # marketplace or --plugin-dir/--agents/--mcp-config side load. Only the
+  # role-neutral values live here: this file applies to the lead AND the
+  # judge. Limit: one approved Bash call can still write files in the lead
+  # home (the Edit deny rules cover the Edit tools only); ~/.claude is
+  # cleaned at each lead-claude start (above), other folders are not, and in
   # auto mode a Bash command may run without a prompt (review C5 M2).
   environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
     allowManagedHooksOnly = true;
@@ -354,14 +407,29 @@ in
       hooks = [{ type = "command"; command = writeGuard; }];
     }];
     allowedMcpServers = [ ];
+    allowManagedPermissionRulesOnly = true;
+    strictKnownMarketplaces = [ ];
+    disableSideloadFlags = true;
     # No auto memory for any Claude in the VM (review C7 M1). The env key
     # covers a Claude that did not get claudeEnv.
     autoMemoryEnabled = false;
     env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
     env.CLAUDE_CODE_SHELL = bashShell;
     env.SHELL = bashShell;
+    # Same values as claudeEnv. Empty strings blank the variables for every
+    # tool call. No HOME, TMPDIR, CLAUDE_CODE_TMPDIR (differ per role; see
+    # claudeEnv).
+    env.PATH = fixedPath;
+    env.PYTHONNOUSERSITE = noUserSite;
+    env.BASH_ENV = "";
+    env.ENV = "";
+    env.LD_PRELOAD = "";
+    env.NODE_OPTIONS = "";
     permissions = {
       disableBypassPermissionsMode = "disable";
+      # The only allow rule (with allowManagedPermissionRulesOnly no other
+      # rule can add one): the judge pane's publish command.
+      allow = [ judgePublishRule ];
       deny = [
         # Every dot file and dot folder in HOME: shell, editor and tool
         # startup files (review C7 m5). The rules below stay as a second
