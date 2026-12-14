@@ -124,6 +124,15 @@ JUDGE_NAME_RE = re.compile(r"^judge-[a-z0-9][a-z0-9-]{0,47}-[0-9a-f]{12}$")
 JUDGE_RESULT_RE = re.compile(
     r"^/var/lib/rex-judge/judge-[a-z0-9][a-z0-9-]{0,47}-[0-9a-f]{12}/result\.md$")
 JUDGE_UID = 1002  # lead.nix judgeUid
+LEAD_UID = 1001  # lead.nix leadUid
+
+
+def _is_lead():
+    # The VM lead never publishes. Managed settings allow the judge publish
+    # command with no prompt for every Claude in the VM (C11 S1: with
+    # allowManagedPermissionRulesOnly the judge's own allow rule is ignored);
+    # as lead it would write a file of the lead's choice with no prompt.
+    return os.getuid() == LEAD_UID
 
 
 def _is_judge():
@@ -173,6 +182,8 @@ def publish(result_path, status, changes, checks):
     When WORKER_RESULT_PATH is set (judge panes), it is the only path allowed:
     a --result for any other path is refused (review C5 M1). The write goes
     through an O_NOFOLLOW fd of the result's directory, never by path."""
+    if _is_lead():
+        raise ValueError("the VM lead does not publish worker results (uid 1001)")
     pinned = os.environ.get(RESULT_ENV, "").strip()
     judge = _is_judge()
     if pinned:

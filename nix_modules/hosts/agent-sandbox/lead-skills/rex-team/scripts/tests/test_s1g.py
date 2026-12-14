@@ -208,6 +208,18 @@ class JudgePublishTests(unittest.TestCase):
                 worker_result.publish(str(target), "ready for review", "c", "k")
         self.assertFalse(target.exists())
 
+    def test_lead_uid_refused(self):
+        # C11 S1: the managed allow rule for the judge publish command also
+        # covers the lead; publish refuses uid 1001.
+        target = Path(self.td.name) / "result.md"
+        with mock.patch.object(worker_result.os, "getuid", lambda: 1001):
+            with self.assertRaises(ValueError):
+                worker_result.publish(str(target), "ready for review", "c", "k")
+        self.assertFalse(target.exists())
+        for uid, want in ((1001, True), (1002, False), (501, False), (0, False)):
+            with mock.patch.object(worker_result.os, "getuid", lambda uid=uid: uid):
+                self.assertIs(worker_result._is_lead(), want, uid)
+
     def test_is_judge_by_uid(self):
         # Review C7 m8: uid compare, no name lookup that can fail open.
         for uid, want in ((1002, True), (1001, False), (501, False), (0, False)):

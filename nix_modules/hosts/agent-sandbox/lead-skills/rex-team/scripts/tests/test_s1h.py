@@ -82,6 +82,17 @@ class NamesTests(unittest.TestCase):
                     "w/eslint.config.mjs"):
             self.assertTrue(vm_workspace.is_sensitive(rel), rel)
 
+    def test_c10_m6_names(self):
+        for rel in ("tox.ini", "sub/Tox.ini", "noxfile.py", "setup.cfg", "vite.config.ts",
+                    "web/Vite.config.mjs", "vitest.config.js", "jest.config.cjs",
+                    "webpack.config.js", "e2e/playwright.config.ts", "Rakefile",
+                    "rakefile", "Gemfile", "gems/GEMFILE", ".python-version",
+                    "a/.Python-Version", ".nvmrc", "app/.NVMRC"):
+            self.assertTrue(vm_workspace.is_sensitive(rel), rel)
+        for rel in ("toxic.ini", "setup.cfg.md", "my-vite.config.ts.md", "gemfiles",
+                    "docs/nvmrc.txt", "python-version"):
+            self.assertFalse(vm_workspace.is_sensitive(rel), rel)
+
     def test_sensitive_is_plain_tuple_of_strings(self):
         self.assertIsInstance(vm_workspace.SENSITIVE, tuple)
         self.assertTrue(all(isinstance(p, str) for p in vm_workspace.SENSITIVE))

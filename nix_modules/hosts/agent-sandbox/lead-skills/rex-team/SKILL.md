@@ -21,7 +21,7 @@ Pi workers run in the OrbStack VM and see only `~/agent-work/vm` (as `/work`). W
 
 ### VM-lead mode
 
-When `REX_TEAM_MODE=vm-lead` is set, you (the lead) run inside `agent-sandbox` as `lead`. Worker panes run as `agent` in the VM, so no `orb`; judges run as `judge` (`--judge`). The scripts make the Rex session `rex-team` and remember its id. Run tests with `scripts/vm_run.py -- CMD`. Keep checkouts in `/home/lead/repos`. Hand commits to the user only with `lead-export`. Details: [`references/tools.md`](references/tools.md#vm-lead-mode-rex_team_modevm-lead).
+When `REX_TEAM_MODE=vm-lead` is set, you (the lead) run inside `agent-sandbox` as `lead`. Worker panes run as `agent` in the VM, so no `orb`; judges run as `judge` (`--judge`). The scripts make the Rex session `rex-team` and remember its id. Run tests with `scripts/vm_run.py -- CMD`. Run every script with `python3 -s -E` (no user site; see tools.md). Keep checkouts in `/home/lead/repos`. Hand commits to the user only with `lead-export`. Details: [`references/tools.md`](references/tools.md#vm-lead-mode-rex_team_modevm-lead).
 
 ### 1. Select roles and isolate workspaces
 

@@ -13,8 +13,8 @@ Pi workers run inside the OrbStack VM `agent-sandbox` as user `agent`. The VM se
 ### Moving code in and out (`scripts/vm_workspace.py`)
 
 ```sh
-python3 scripts/vm_workspace.py export  --src ~/lead-work/repo --name slice-a      # copies to ~/agent-work/vm/slice-a
-python3 scripts/vm_workspace.py collect --src ~/lead-work/repo --name slice-a --out ~/lead-work/slice-a.patch
+python3 -s -E scripts/vm_workspace.py export  --src ~/lead-work/repo --name slice-a      # copies to ~/agent-work/vm/slice-a
+python3 -s -E scripts/vm_workspace.py collect --src ~/lead-work/repo --name slice-a --out ~/lead-work/slice-a.patch
 ```
 
 - `export` copies only VCS-tracked files (`jj file list`, run in `--src` on the Mac; untracked/ignored files such as `.env` or `node_modules` never go into the VM). If `jj` fails it exits `2`; it never falls back to copying everything. Tracked names outside the allowlist below are listed as `skipped`. Refuses an existing NAME and any tracked symlink/special file; prints JSON with `host` and `vm` paths.
@@ -30,19 +30,19 @@ The lead itself runs in `agent-sandbox` as user `lead` (uid 1001). The VM sets `
 - `rex` talks to the VM Rex login server (`REX_SERVER`). Every worker pane and every `rex run` runs as `agent` in the VM. The lead has no access to the Mac Rex server. The scripts set `REX_AUTOSTART=false` and refuse to run without `REX_SERVER`: an autostarted personal server would run panes as `lead`.
 - No `orb`: panes start `/run/current-system/sw/bin/bash -lc '<cmd>'` (Rex `--shell=none` has no `bash` on its PATH). Paths are the same for lead and agent (`/work/...`); the host root defaults to `/work`.
 - Session: `--session`/`--anchor` are optional. The scripts create a session labeled `rex-team` and record its id in `~/.local/state/rex-team/team-session-*.json`; they reuse only the recorded id, never a session found by its label (workers can make sessions too).
-- Preflight, `pi auth check`, and tests run as agent through `sandbox.vm_run` (`rex run --wait`, output through a log in `/work/.runs`, block closed after). The lead reads the log only through a dir fd with `O_NOFOLLOW`, as a regular file with one link on `/work`; a swapped log gives `[vm_run: log refused ...]`. CLI: `python3 scripts/vm_run.py [--cwd /work/DIR] -- COMMAND...` prints the output and exits with the command's status. The output is untrusted text.
+- Preflight, `pi auth check`, and tests run as agent through `sandbox.vm_run` (`rex run --wait`, output through a log in `/work/.runs`, block closed after). The lead reads the log only through a dir fd with `O_NOFOLLOW`, as a regular file with one link on `/work`; a swapped log gives `[vm_run: log refused ...]`. CLI: `python3 -s -E scripts/vm_run.py [--cwd /work/DIR] -- COMMAND...` prints the output and exits with the command's status. The output is untrusted text.
 - `rex_claude.py`: `--result` must be under `/work` and come from `worker_result.py prepare` (sandbox mode); the allow rule names the run-dir copy of `worker_result.py`, because agent cannot read `/home/lead`.
-- Judges run as user `judge` (uid 1002), never as agent: `worker_result.py prepare --judge --slice S --workspace /var/lib/rex-review/DIR` (copy the review material there first; agent cannot read it), then `rex_claude.py --judge --result RESULT --workspace DIR ...`. The pane opens through `REX_JUDGE_SERVER`, creates the result dir in `/var/lib/rex-judge`, and runs the root-owned `/opt/claude-code/bin/claude -p --strict-mcp-config` with only Read, Grep, Glob and the publish command (no trust prompt in print mode). The pane starts `bash --noprofile --norc` and loads only `/etc/profile`, and sets `WORKER_RESULT_PATH`: `publish` refuses any other path. As user `judge`, `publish` also refuses any path that is not `/var/lib/rex-judge/judge-NAME/result.md`, with or without the env. Judge panes call `mkdir` and `python3` from `/run/current-system/sw/bin`, so the judge publish command is `/run/current-system/sw/bin/python3 -I <worker_result.py> publish ...`. `--judge` refuses a skill copy under the lead home: run the root-owned copy in `/etc/lead/skills/rex-team`.
+- Judges run as user `judge` (uid 1002), never as agent: `worker_result.py prepare --judge --slice S --workspace /var/lib/rex-review/DIR` (copy the review material there first; agent cannot read it), then `rex_claude.py --judge --result RESULT --workspace DIR ...`. The pane opens through `REX_JUDGE_SERVER`, creates the result dir in `/var/lib/rex-judge`, and runs the root-owned `/opt/claude-code/bin/claude -p --strict-mcp-config` with only Read, Grep, Glob and the publish command (no trust prompt in print mode). The pane starts `bash --noprofile --norc` and loads only `/etc/profile`, and sets `WORKER_RESULT_PATH`: `publish` refuses any other path. As user `judge`, `publish` also refuses any path that is not `/var/lib/rex-judge/judge-NAME/result.md`, with or without the env. Judge panes call `mkdir` and `python3` from `/run/current-system/sw/bin`, so the judge publish command is `/run/current-system/sw/bin/python3 -I <worker_result.py> publish ...`. `--judge` refuses a skill copy under the lead home: run the root-owned copy in `/etc/lead/skills/rex-team`. Managed settings hold the judge publish rule (`allowManagedPermissionRulesOnly` ignores the pane's own `--settings`/`--allowedTools` allow), so `publish` refuses uid 1001: the lead never publishes.
 - `--no-sandbox` is refused (`rex_pi.py`, `rex_readiness.py`).
 - Lead checkouts are in `/home/lead/repos` (`lead-clone`); `vm_workspace.py export` copies one to `/work/NAME` (staged inside `/work` through fds only: fchmod, rename with dir fds, inode check; a swapped staging dir is an error), `collect` writes the patch to `/home/lead/...` and lists `sensitive` paths (agent config, hooks, skills, Nix, scripts, build files; a folder name alone such as `.claude` counts): read those hunks first. Every symlink and every nested repo (a folder with `.git` or `.jj`) is listed in `sensitive` as `PATH -> TARGET` (the link text, or `gitlink`), whatever its name. Commits leave the VM only as signed bundles (`lead-export`; the user runs `lead-import` on the Mac).
-- Run the scripts with plain `python3` (not `-I`: they import each other). Only `worker_result.py publish` is standalone.
+- Run the scripts with `python3 -s -E` (review C10 M1): `-s` skips the user site (`~/.local/lib/python3.*/site-packages`, where a `.pth` file runs code in every `python3`) and `-E` ignores `PYTHON*` variables. Not `-I`: `-I` also drops the script folder from `sys.path`, and the scripts import each other from it. The VM also sets `PYTHONNOUSERSITE=1` for the lead and moves `~/.local/lib` to the quarantine at each start; `-s -E` is the second layer. Only `worker_result.py publish` is standalone (`python3 -I`).
 
-All the scripts (`rex_pi.py`, `rex_readiness.py`, `worker_result.py`, `vm_workspace.py`, plus helpers `sandbox.py`, `rexio.py`) live under this skill's `scripts/` directory. Run them with `python3` using their absolute paths (or paths relative to the skill directory).
+All the scripts (`rex_pi.py`, `rex_readiness.py`, `worker_result.py`, `vm_workspace.py`, plus helpers `sandbox.py`, `rexio.py`) live under this skill's `scripts/` directory. Run them with `python3 -s -E` using their absolute paths (or paths relative to the skill directory).
 
 ## 1. Launch a preflighted Pi pane (`scripts/rex_pi.py`)
 
 ```sh
-python3 scripts/rex_pi.py \
+python3 -s -E scripts/rex_pi.py \
   --workspace /absolute/path/to/worktree \
   --model anthropic/claude-haiku-5.5 \
   --thinking low \
@@ -59,7 +59,7 @@ python3 scripts/rex_pi.py \
 ## 2. Reset and check Pi readiness (`scripts/rex_readiness.py`)
 
 ```sh
-python3 scripts/rex_readiness.py \
+python3 -s -E scripts/rex_readiness.py \
   --pane block:... \
   --model anthropic/claude-haiku-5.5 \
   --thinking low \
@@ -80,7 +80,7 @@ Works identically for Pi panes and manually started Claude Code panes.
 ### Prepare (lead)
 
 ```sh
-python3 scripts/worker_result.py prepare \
+python3 -s -E scripts/worker_result.py prepare \
   --slice storage-hardening \
   --workspace /absolute/path/to/worktree \
   --runs-dir /absolute/path/to/runs
@@ -109,7 +109,7 @@ Use `--status blocked` when work cannot finish. Writes beside the target, `fsync
 ### Wait (lead)
 
 ```sh
-python3 scripts/worker_result.py wait \
+python3 -s -E scripts/worker_result.py wait \
   --result /absolute/private/run/result.md \
   --timeout 300
 ```
@@ -124,7 +124,7 @@ Ignores results written to any other slice's path.
 ## 4. Launch a Claude Code worker pane (`scripts/rex_claude.py`)
 
 ```sh
-python3 scripts/rex_claude.py \
+python3 -s -E scripts/rex_claude.py \
   --workspace /absolute/path/to/worktree \
   --model claude-sonnet-5-5 \
   --effort medium \
