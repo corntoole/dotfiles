@@ -1,7 +1,9 @@
 # Lead and judge in the VM (plan section 10, option C; C5 in 10.10).
 #
 # - User `lead` (uid 1001, group lead, home 0700). The user starts the lead
-#   from a Mac Rex pane:  orb run -m agent-sandbox -u lead lead-claude
+#   from a Mac Rex pane:  orb run -m agent-sandbox -u root lead-claude
+#   (as root: `orb run -u lead` runs the lead-writable ~/.bash_profile first;
+#   review C8 M1).
 # - User `judge` (uid 1002, group judge, home 0700): review judges only. Own
 #   Claude login, own egress port (3130), own Rex account.
 # - Rex login server (root), /run/rex: maps the lead uid, and root (OrbStack
@@ -68,6 +70,9 @@ let
   # Lead scratch folder: not a dot folder, so the Write tool can use it
   # (Edit(~/.*/**) is denied below).
   leadTmp = "/home/lead/tmp";
+  # Claude Code internal temp files: a dot folder, so the Edit tools cannot
+  # change them (review C8 m1).
+  leadClaudeTmp = "/home/lead/.claude-tmp";
 
   proxyEnv = port: ''
     export http_proxy=http://127.0.0.1:${toString port} https_proxy=http://127.0.0.1:${toString port}
@@ -97,19 +102,45 @@ let
     subGidRanges = lib.mkForce [ ];
   };
 
-  # Start the lead's Claude with the login environment, in an empty folder
-  # (no repo files in cwd), from the root-owned install. claudeEnv is set
-  # again after the profile: the lead can write ~/.bash_profile, and an
-  # inherited __NIXOS_SET_ENVIRONMENT_DONE skips extraInit (review C7 m1).
+  # Start the lead's Claude in an empty folder (no repo files in cwd), from
+  # the root-owned install, with an environment from root-owned files only
+  # (review C8 M1, m2).
+  # - Start it as root (orb run -u root lead-claude): `orb run -u lead CMD`
+  #   runs the lead-writable ~/.bash_profile before CMD, and that file can
+  #   replace lead-claude or set any variable. root's profile is root-owned.
+  # - setpriv drops to lead; env -i drops every variable (HOME,
+  #   CLAUDE_CONFIG_DIR, BASH_ENV, NODE_OPTIONS, LD_PRELOAD, exported
+  #   functions, __NIXOS_SET_ENVIRONMENT_DONE); bash --noprofile --norc reads
+  #   no lead file; /etc/profile then runs set-environment and extraInit.
+  #   Only HOME, USER, LOGNAME (fixed) and TERM, COLORTERM come in.
+  # - As lead it runs only with LEAD_CLAUDE_ALLOW_LEAD=1 (the probes). That
+  #   guards against habit, not against the lead: such a start already ran
+  #   the lead profile.
   lead-claude = pkgs.writeShellApplication {
     name = "lead-claude";
     text = ''
-      if [ "$(id -u)" != ${toString leadUid} ]; then
-        echo "lead-claude: run as lead (uid ${toString leadUid})" >&2
-        exit 1
-      fi
+      term=()
+      if [ -n "''${TERM:-}" ]; then term+=("TERM=$TERM"); fi
+      if [ -n "''${COLORTERM:-}" ]; then term+=("COLORTERM=$COLORTERM"); fi
       # shellcheck disable=SC2016
-      exec ${pkgs.bashInteractive}/bin/bash -lc '${claudeEnv} && cd ${leadSession} && exec ${systemClaude} --strict-mcp-config "$@"' lead-claude "$@"
+      start=(${pkgs.coreutils}/bin/env -i HOME=/home/lead USER=lead LOGNAME=lead "''${term[@]}"
+        ${pkgs.bashInteractive}/bin/bash --noprofile --norc -c
+        '. /etc/profile && ${claudeEnv} && builtin cd ${leadSession} && builtin exec ${systemClaude} --strict-mcp-config "$@"'
+        lead-claude "$@")
+      case "$(${pkgs.coreutils}/bin/id -u)" in
+        0)
+          exec ${pkgs.util-linux}/bin/setpriv --reuid=${toString leadUid} --regid=${toString leadUid} --init-groups -- "''${start[@]}" ;;
+        ${toString leadUid})
+          if [ "''${LEAD_CLAUDE_ALLOW_LEAD:-}" != 1 ]; then
+            echo "lead-claude: start it as root: orb run -m agent-sandbox -u root lead-claude" >&2
+            echo "  (orb run -u lead runs the lead-writable ~/.bash_profile first; review C8 M1)" >&2
+            exit 1
+          fi
+          exec "''${start[@]}" ;;
+        *)
+          echo "lead-claude: run as root or lead" >&2
+          exit 1 ;;
+      esac
     '';
   };
 in
@@ -163,6 +194,7 @@ in
     # Private temp dirs (review C4 M6, C5 m3). The lead one is not a dot
     # folder (review C7 m5).
     "d ${leadTmp} 0700 lead lead -"
+    "d ${leadClaudeTmp} 0700 lead lead -"
     "d /home/judge/.tmp 0700 judge judge -"
     # Empty, root-owned start folder for lead-claude (review C5 M2, C6 M1).
     "d ${leadSession} 0555 root root -"
@@ -224,7 +256,7 @@ in
       ${initEnv}
       export REX_AUTOSTART=false
       ${proxyEnv 3129}
-      export TMPDIR=${leadTmp} CLAUDE_CODE_TMPDIR=${leadTmp}
+      export TMPDIR=${leadTmp} CLAUDE_CODE_TMPDIR=${leadClaudeTmp}
       export REX_SERVER=unix://${leadSock}
       export REX_JUDGE_SERVER=unix://${judgeSock}
       export REX_TEAM_REVIEW_DIR=${reviewDir} REX_TEAM_RESULT_DIR=${resultDir}
@@ -273,6 +305,11 @@ in
         "Edit(~/.*/**)"
         # Writes through /proc/self/root and the like (review C7 m6).
         "Edit(//proc/**)"
+        # /work is agent-writable: agent can swap a file for a symlink into
+        # HOME between the check and the write (review C8 M2). The lead uses
+        # /work only through the rex-team scripts (fd checks), never through
+        # the Edit tools.
+        "Edit(//work/**)"
         "Edit(~/.claude/**)"
         "Edit(~/.ssh/**)"
         "Edit(~/.config/**)"

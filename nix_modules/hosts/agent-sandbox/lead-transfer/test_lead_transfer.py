@@ -308,6 +308,33 @@ class LeadTransferTest(unittest.TestCase):
         self.assertEqual(sorted(rec["sensitive"]),
                          [".helix/config.toml", ".zed/settings.json", "a/.idea/workspace.xml"])
 
+    def test_sensitive_case_and_new_names(self):
+        # Review C8 M3: APFS ignores case, so .Claude/ loads as .claude/ on
+        # the Mac; other files that run code or steer an agent.
+        rels = (".Claude/settings.json", "a/CLAUDE.MD", ".VSCode/tasks.json", "Makefile",
+                ".envrc.x/y", ".exrc", ".devcontainer/devcontainer.json", "a/.husky/pre-commit",
+                "package.json", ".cargo/config.toml", "src/ok.py")
+        for rel in rels:
+            p = self.f.lead / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("x\n")
+        sh("git", "add", "-A", cwd=self.f.lead)
+        sh("git", "commit", "-q", "-m", "case", cwd=self.f.lead)
+        self.f.export()
+        rec = self.f.do_import("dotfiles-1")
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual(sorted(rec["sensitive"]),
+                         sorted([".Claude/settings.json", "a/CLAUDE.MD", ".VSCode/tasks.json",
+                                 "Makefile", ".exrc", ".devcontainer/devcontainer.json",
+                                 "a/.husky/pre-commit", "package.json", ".cargo/config.toml"]))
+
+    def test_is_sensitive_unicode(self):
+        for rel in (".claude/\u017fettings.json", ".mi\u017fe/config.toml", "sub/JUSTFILE",
+                    "x/.ENV.local", "GEMINI.md"):
+            self.assertTrue(lead_import.is_sensitive(rel), rel)
+        for rel in ("docs/readme.md", "envrc.md", "a/claude.mdx", "binary/x", "zed/x.txt"):
+            self.assertFalse(lead_import.is_sensitive(rel), rel)
+
     def test_pinned_key_mismatch_refused(self):
         self.f.commit("one\n")
         self.f.export()

@@ -60,7 +60,7 @@ path_ok() {
 managed_ok() { python3 - <<'EOF'
 import json, sys
 s = json.load(open("/etc/claude-code/managed-settings.json"))
-want = """~/.* ~/.*/** //proc/** ~/.claude/** ~/.ssh/** ~/.config/** ~/.bashrc ~/.bash_profile
+want = """~/.* ~/.*/** //proc/** //work/** ~/.claude/** ~/.ssh/** ~/.config/** ~/.bashrc ~/.bash_profile
 ~/.profile ~/.npm-global/** ~/.local/** ~/.optmem/memo ~/.claude.json ~/.mcp.json **/.mcp.json
 **/.claude/settings.json **/.claude/settings.local.json ~/.gitconfig ~/.jjconfig.toml
 **/.git/config **/.git/hooks/** **/.jj/repo/config.toml ~/.npmrc ~/CLAUDE.md ~/CLAUDE.local.md
@@ -147,11 +147,19 @@ if [ "$me" = 1001 ]; then
   check "REX_JUDGE_SERVER judge.sock"           [ "${REX_JUDGE_SERVER:-}" = unix:///run/rex-judge-lead/judge.sock ]
   check "Mac REX_* unset"                       [ -z "${REX_BLOCK:-}${REX_SESSION:-}${REX_BIN_DIR:-}" ]
   # Both tests inside check (review C7 m4).
-  check "TMPDIR private, not a dot folder"      sh -c '[ "${TMPDIR:-}" = /home/lead/tmp ] && [ "${CLAUDE_CODE_TMPDIR:-}" = /home/lead/tmp ] && [ "$(stat -c %a:%U /home/lead/tmp)" = 700:lead ]'
+  check "TMPDIR private, not a dot folder"      sh -c '[ "${TMPDIR:-}" = /home/lead/tmp ] && [ "$(stat -c %a:%U /home/lead/tmp)" = 700:lead ]'
+  # Claude internal temp files in a dot folder (Edit denied; review C8 m1).
+  check "CLAUDE_CODE_TMPDIR private dot folder" sh -c '[ "${CLAUDE_CODE_TMPDIR:-}" = /home/lead/.claude-tmp ] && [ "$(stat -c %a:%U /home/lead/.claude-tmp)" = 700:lead ]'
   check "REX_AUTOSTART=false"                   [ "${REX_AUTOSTART:-}" = false ]
   check "lead PATH fixed, root-owned entries"   path_ok
   check "auto memory off in env"                [ "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" = 1 ]
   check "lead-claude sets PATH and memory env"  grep -q "export PATH=$FIXED_PATH CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 &&" "$(command -v lead-claude)"
+  # Empty start env, no user profile (review C8 M1). The live process env is
+  # checked by vm-lead-env-probe.sh.
+  check "lead-claude starts from env -i"        grep -q "/bin/env -i HOME=/home/lead USER=lead LOGNAME=lead" "$(command -v lead-claude)"
+  check "lead-claude bash --noprofile --norc"   grep -q "bash --noprofile --norc -c" "$(command -v lead-claude)"
+  check "lead-claude drops root with setpriv"   grep -q "setpriv --reuid=1001 --regid=1001 --init-groups" "$(command -v lead-claude)"
+  expect_fail "lead-claude refuses a lead start" env -u LEAD_CLAUDE_ALLOW_LEAD lead-claude --version
   check "no lead memory files"                  no_memory
   check "~/.claude 0700"                        [ "$(stat -c %a ~/.claude)" = 700 ]
   check "start dir root-owned 0555"             [ "$(stat -c %a:%U /var/lib/lead-start)" = 555:root ]

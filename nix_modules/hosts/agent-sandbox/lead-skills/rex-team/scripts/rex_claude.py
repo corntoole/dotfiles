@@ -77,6 +77,10 @@ JUDGE_PYTHON = f"{SYSTEM_BIN}/python3"
 # Fixed PATH of root-owned folders, the same as lead.nix fixedPath (review C7
 # m1). The judge Claude gets it, not the PATH from the profile.
 JUDGE_PATH = f"/run/wrappers/bin:{SYSTEM_BIN}:/opt/orbstack-guest/bin"
+# The pane starts from an empty environment (review C8 m2): /etc/profile then
+# sets the judge env (extraInit runs, because __NIXOS_SET_ENVIRONMENT_DONE is
+# not inherited). Same values as lead.nix users.users.judge.
+JUDGE_ENV = ["HOME=/home/judge", "USER=judge", "LOGNAME=judge"]
 
 
 def judge_pane(model, effort, result, prompt, workspace, publisher):
@@ -90,7 +94,8 @@ def judge_pane(model, effort, result, prompt, workspace, publisher):
     may write only WORKER_RESULT_PATH; no MCP servers (--strict-mcp-config).
     Review C6 m2: mkdir and the publish python3 by absolute path.
     Review C7 M1/m1: auto memory off and a fixed PATH, set here also when
-    the profile did not run extraInit."""
+    the profile did not run extraInit.
+    Review C8 m2: env -i, so no inherited variable reaches the judge."""
     run_dir = Path(result).parent
     settings = build_settings(result, publisher, read_only=False, python=JUDGE_PYTHON)
     rule = settings["permissions"]["allow"][0]
@@ -104,7 +109,7 @@ def judge_pane(model, effort, result, prompt, workspace, publisher):
             "--", prompt]
     script = (f". /etc/profile && umask 027 && {SYSTEM_BIN}/mkdir -m 2750 {shlex.quote(str(run_dir))} && "
               f"cd {shlex.quote(str(workspace))} && exec {shlex.join(argv)}")
-    return [sandbox.VM_BASH, "--noprofile", "--norc", "-c", script]
+    return ["/usr/bin/env", "-i", *JUDGE_ENV, sandbox.VM_BASH, "--noprofile", "--norc", "-c", script]
 
 
 def check_judge_paths(result, workspace, publisher):

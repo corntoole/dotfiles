@@ -44,6 +44,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import unicodedata
 from pathlib import Path
 
 HOME = Path.home()
@@ -72,16 +73,43 @@ SSH_KEYGEN = "/usr/bin/ssh-keygen"
 PINNED_KEY = "SHA256:FCkTj0fnE/3lxLcJShK/ZDJaF7lYRRGTPvPP7Hlft6Y"
 LOGGER = "/usr/bin/logger"
 # Paths that a Mac process runs or trusts. A match is a warning, not a refusal.
+# Each pattern matches at the top and below any folder ("*/" is added). The
+# match is on the case-folded, Unicode-normalized path, because APFS ignores
+# case and normalization: .Claude/ and CLAUDE.MD load on the Mac as .claude/
+# and CLAUDE.md (review C8 M3). Keep in step with vm_workspace.py SENSITIVE
+# (skills rex-team).
 SENSITIVE = (
-    "dot_config/*", "nix_modules/*", "*.nix", "flake.lock", "bin/*", "*/lead-transfer/*",
-    ".claude/*", "*/.claude/*", "CLAUDE.md", "*/CLAUDE.md", "AGENTS.md", "*/AGENTS.md",
-    ".mcp.json", ".envrc", "*/.envrc", "mise.toml", ".mise.toml", "*/mise.toml", ".nvim.lua",
-    ".gitmodules", ".gitattributes", "*/.gitattributes", "rex-team/*", "*/rex-team/*",
-    "*/SKILL.md", "*.sh", "*/hooks/*", ".github/*", "*/.nvim.lua", ".lazy.lua", "*/.lazy.lua",
-    ".agents/*", "*/.agents/*", "*/.mcp.json", "SKILL.md", "hooks/*", ".vscode/*",
-    "*/.vscode/*", ".pre-commit-config.yaml",
-    ".zed/*", "*/.zed/*", ".idea/*", "*/.idea/*", ".helix/*", "*/.helix/*",
+    # Agent instructions, settings, skills, MCP.
+    ".claude/*", ".mcp.json", "claude.md", "claude.local.md", "agents.md", "skill.md",
+    "gemini.md", ".agents/*", ".pi/*", ".codex/*", ".gemini/*", ".cursor/*",
+    ".cursorrules", ".windsurf/*", "rex-team/*", "lead-transfer/*",
+    # Shell, env and tool managers that run code on cd or on open.
+    ".envrc", ".direnv/*", ".env", ".env.*", "mise.toml", ".mise.toml",
+    "mise.local.toml", ".mise.local.toml", ".mise/*", ".tool-versions",
+    # Editors.
+    ".nvim.lua", ".lazy.lua", ".exrc", ".nvimrc", ".vimrc", ".vscode/*", ".zed/*",
+    ".idea/*", ".helix/*", ".devcontainer/*",
+    # Git, hooks, CI.
+    ".gitattributes", ".gitmodules", "hooks/*", ".husky/*", ".github/*",
+    ".pre-commit-config.yaml",
+    # Build and package files that run code.
+    "*.nix", "flake.lock", "bin/*", "*.sh", "dot_config/*", "nix_modules/*", "makefile",
+    "justfile", "package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", ".cargo/*",
 )
+_SENSITIVE_PATTERNS = tuple(sorted({q for p in SENSITIVE for q in (p, "*/" + p)}))
+
+
+def _path_forms(path: str) -> set[str]:
+    forms = set()
+    for form in ("NFC", "NFD", "NFKC", "NFKD"):
+        folded = unicodedata.normalize(form, path).casefold()
+        forms.update((folded, unicodedata.normalize(form, folded)))
+    return forms
+
+
+def is_sensitive(path: str) -> bool:
+    return any(fnmatch.fnmatchcase(form, pat)
+               for form in _path_forms(path) for pat in _SENSITIVE_PATTERNS)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
@@ -276,7 +304,7 @@ def sensitive_paths(repo_path: Path, commits: list[str], allowed: Path) -> tuple
     out = git(repo_path, "-c", "core.quotePath=false", "show", "-z", "--no-renames",
               "--name-only", "--format=", "-m", *commits, allowed=allowed).stdout
     paths = sorted({p.strip("\n") for p in out.split("\0") if p.strip("\n")})
-    hits = [p for p in paths if any(fnmatch.fnmatchcase(p, pat) for pat in SENSITIVE)]
+    hits = [p for p in paths if is_sensitive(p)]
     return len(paths), hits
 
 

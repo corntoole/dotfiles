@@ -236,6 +236,26 @@ class SensitiveTests(unittest.TestCase):
                                       ".zed/settings.json", "a/.idea/workspace.xml",
                                       ".helix/config.toml"]))
 
+    def test_sensitive_case_and_unicode(self):
+        # Review C8 M3: APFS ignores case and normalization.
+        hits = [".Claude/settings.json", "CLAUDE.MD", "a/Claude.Local.md", ".VSCode/tasks.json",
+                "x/.ENVRC", "Makefile", "sub/JUSTFILE", ".claude/ſettings.json",
+                "Á/.cursor/rules", ".miſe/config.toml", "．claude/x"]
+        for rel in hits:
+            self.assertTrue(vm_workspace.is_sensitive(rel), rel)
+
+    def test_sensitive_new_names(self):
+        # Review C8 M3: other files that run code or steer an agent.
+        for rel in (".exrc", "a/.nvimrc", ".env", ".env.local", "mise.local.toml", ".mise/tasks/x",
+                    ".tool-versions", ".devcontainer/devcontainer.json", ".cursor/rules/x.mdc",
+                    "a/.husky/pre-commit", ".pi/settings.json", "package.json", "a/.npmrc",
+                    ".yarnrc.yml", ".cargo/config.toml", "GEMINI.md", ".codex/config.toml",
+                    "a/b/bin/tool", "x/lead-transfer/y.py"):
+            self.assertTrue(vm_workspace.is_sensitive(rel), rel)
+        for rel in ("src/a.py", "docs/readme.md", "zed/x.py", "envrc.md", "a/claude.mdx",
+                    "binary/x", "makefile.md"):
+            self.assertFalse(vm_workspace.is_sensitive(rel), rel)
+
 
 class ResultReadTests(unittest.TestCase):
     def test_symlinked_result_not_read(self):
@@ -303,8 +323,10 @@ class JudgeTests(VmLeadBase):
         # Review C7 M1/m1: fixed PATH and no auto memory for the judge Claude.
         self.assertIn(" PATH=/run/wrappers/bin:/run/current-system/sw/bin:/opt/orbstack-guest/bin ", script)
         self.assertIn(" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 /opt/claude-code/bin/claude -p", script)
-        self.assertEqual(command[command.index("--") + 1:command.index("--") + 4],
-                         [sandbox.VM_BASH, "--noprofile", "--norc"])
+        # Review C8 m2: the pane starts from an empty environment.
+        self.assertEqual(command[command.index("--") + 1:command.index("--") + 9],
+                         ["/usr/bin/env", "-i", "HOME=/home/judge", "USER=judge", "LOGNAME=judge",
+                          sandbox.VM_BASH, "--noprofile", "--norc"])
         self.assertIn("--allowedTools", script)
         self.assertNotIn("Edit", script.split("--allowedTools", 1)[1].split("--", 1)[0])
 

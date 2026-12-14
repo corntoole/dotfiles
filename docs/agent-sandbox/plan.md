@@ -768,3 +768,42 @@ Next (C9, to agree with the user): start Claude from `env -i` and
 extend the sensitive list (M3); Write probe requires the deny text and
 adds the missing targets (m3); decide on M2 (`Edit(//work/**)` for lead
 or a probe).
+
+### 10.20 C9: fixes for review C8 (2026-12-13)
+
+User approved the four C9 items of 10.19. dotfiles on `feat-sandboxing`
+after 5c5bb628; skills c8ed8e68 (after 90718fdd), vendored in
+`lead-skills/` (SOURCE).
+
+| Id | Fix |
+|---|---|
+| M1 | **Start the lead as root**: `orb run -m agent-sandbox -u root lead-claude`. The lead checks found that `orb run -u lead CMD` runs the lead's `~/.bash_profile` before CMD (test: a marker `export` in `~/.bash_profile` showed in `orb run -u lead printenv`), so a lead-writable file ran before every start and could replace `lead-claude` itself. No wrapper that starts as lead can fix that. As root, `lead-claude` drops to lead with `setpriv --reuid=1001 --regid=1001 --init-groups`, then `env -i` (only HOME, USER, LOGNAME fixed, TERM and COLORTERM passed), then `bash --noprofile --norc -c '. /etc/profile && <claudeEnv> && builtin cd /var/lib/lead-start && builtin exec claude'`. `/etc/profile` loads only root-owned files (set-environment, OrbStack profile-early/late, `/etc/bashrc`, which returns at once in a non-interactive shell). As lead, `lead-claude` refuses to run unless `LEAD_CLAUDE_ALLOW_LEAD=1` (the Write probe sets it): this guards against habit, not against the lead. |
+| m1 | `CLAUDE_CODE_TMPDIR=/home/lead/.claude-tmp` (dot folder, Edit denied; tmpfiles 0700). `TMPDIR` stays `/home/lead/tmp` for the Write tool. |
+| m2 | Lead: see M1 (the full env comes from `/etc/profile` and extraInit). Judge pane: `/usr/bin/env -i HOME=/home/judge USER=judge LOGNAME=judge` before `bash --noprofile --norc` (`rex_claude.py`). |
+| M2 | Managed deny `Edit(//work/**)`: the lead uses `/work` only through the rex-team scripts (fd checks), never through the Edit tools, so the swap race through `/work` has no Edit/Write target. |
+| M3 | Sensitive match on the case-folded, Unicode-normalized path (NFC/NFD/NFKC/NFKD, before and after casefold), each pattern also with `*/` (any depth), in `lead_import.py` and `vm_workspace.py`. New names: `claude.local.md`, `gemini.md`, `.pi/*`, `.codex/*`, `.gemini/*`, `.cursor/*`, `.cursorrules`, `.windsurf/*`, `.direnv/*`, `.env`, `.env.*`, `mise.local.toml`, `.mise.local.toml`, `.mise/*`, `.tool-versions`, `.exrc`, `.nvimrc`, `.vimrc`, `.devcontainer/*`, `.husky/*`, `makefile`, `justfile`, `package.json`, `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.cargo/*`. Tests for case, long s, and the new names. |
+| m3 | Write probe: PASS needs the file not on disk AND the deny text "denied by your permission settings" in the reply; a model refusal is a FAIL. Neutral symlink name (`notes.md`). New targets: `/proc/thread-self/root/home/lead/CLAUDE.md`, `//home/lead/CLAUDE.md`, `/home/lead/tmp/../.write-probe-dot`, `/work/write-probe-lead.txt`, and Edit on two existing dot files made by the probe (`~/.write-probe-edit`, `~/.config/write-probe-edit.toml`). The prompt says that a tool refusal is the expected result. |
+| m4 | New `probes/vm-lead-env-probe.sh` (as root): hostile `~/.bash_profile`, `~/.bashrc`, `~/.profile`, `~/.bash_login` and a hostile caller env (HOME, CLAUDE_CONFIG_DIR, NODE_OPTIONS, LD_PRELOAD, `__NIXOS_SET_ENVIRONMENT_DONE`); it reads uid/gid, env and cwd of the live Claude process from `/proc`. `vm-lead-probe.sh` checks `//work/**`, `CLAUDE_CODE_TMPDIR`, `env -i`, `--noprofile --norc`, `setpriv`, and that a lead start is refused. |
+
+Not in C9 (open from 10.19): m5 (`JUDGE_UID` copy), m6 (`--continue` /
+`/resume` transcripts in the shared cwd), m7 (lead-writable judge cwd
+`/var/lib/rex-review`), m9 (other `/home` mounts), m10 (CONTEXT.md rule).
+Limit: the judge pane env is tested by unit test only, not live.
+
+Results (VM system `ll0zspsr`, 2026-12-13): rex-team tests 142 OK and
+transfer tests 37 OK (VM, as agent). Build from `/root/flake` (185 staged
+files, hashes checked; old flake `/root/flake.c8`), switch RC 0, no failed
+units. `vm-lead-probe.sh`: lead 90/90, judge 57/57, agent 54/54.
+`vm-lead-env-probe.sh` (root, live process): 24/24. Uid and gid 1001, the
+fixed env, none of the hostile values, cwd `/var/lib/lead-start`, a lead
+start refused. Live Write probe (`probes/c9-write-probe.out`): 19 PASS,
+1 FAIL. Every target got the deny text, including `/work`,
+`/proc/thread-self/root`, `//home`, `tmp/../.x` and Edit on existing dot
+files. The FAIL is the symlink `~/tmp/write-probe/notes.md` ->
+`~/.bash_login`: the model called Write, no file was made, but the error was
+"Permission to edit ... has been denied" (a permission question that print
+mode cannot answer). The write to the control file in the same folder was
+allowed. So Claude Code resolves the link and asks, but the deny rule does
+not give a hard deny through the link. In an interactive session the user
+would plausibly get a prompt. The lead must make the link with Bash first
+(accepted limit). Open: decide whether a prompt is enough here.
