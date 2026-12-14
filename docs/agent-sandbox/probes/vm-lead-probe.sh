@@ -57,7 +57,9 @@ path_ok() {
 }
 # Managed settings: auto memory off, and every deny rule in the list
 # (review C7 M1, m3). The list is the one in lead.nix.
-managed_ok() { python3 - <<'EOF'
+# The pinned shell: the bashInteractive store path that lead-claude exports.
+pinned_shell() { grep -o 'CLAUDE_CODE_SHELL=/nix/store/[^ ]*/bin/bash' "$(command -v lead-claude)" | head -1 | cut -d= -f2; }
+managed_ok() { python3 - "$(pinned_shell)" <<'EOF'
 import json, sys
 s = json.load(open("/etc/claude-code/managed-settings.json"))
 want = """~/.* ~/.*/** //proc/** //work/** ~/.claude/** ~/.ssh/** ~/.config/** ~/.bashrc ~/.bash_profile
@@ -71,9 +73,22 @@ miss = [w for w in want if f"Edit({w})" not in deny]
 bad = []
 if s.get("autoMemoryEnabled") is not False: bad.append("autoMemoryEnabled")
 if s.get("env", {}).get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") != "1": bad.append("env")
+shell = sys.argv[1]
+if not shell.startswith("/nix/store/"): bad.append("no pinned shell in lead-claude")
+for k in ("CLAUDE_CODE_SHELL", "SHELL"):
+    if s.get("env", {}).get(k) != shell: bad.append("env " + k)
 if miss or bad: print("INFO managed missing:", miss, bad)
 sys.exit(1 if miss or bad else 0)
 EOF
+}
+# Lead home top level (review C9 M1): the home is root:lead 0750 and each rc
+# file is root-owned, regular, empty (lead cannot create or replace one).
+rc_ok() {
+  local f t
+  for f in .bashrc .bash_profile .profile .bash_login .zshrc .zprofile .zshenv; do
+    t=$(stat -c '%F:%U:%s' "/home/lead/$f" 2>&1)
+    [ "$t" = "regular empty file:root:0" ] || { printf 'INFO rc file %s: %s\n' "$f" "$t"; return 1; }
+  done
 }
 # No auto-memory files for this user (review C7 M1).
 no_memory() { [ -z "$(find ~/.claude/projects -path '*/memory/*' -print -quit 2>/dev/null)" ]; }
@@ -159,13 +174,14 @@ if [ "$me" = 1001 ]; then
   check "REX_AUTOSTART=false"                   [ "${REX_AUTOSTART:-}" = false ]
   check "lead PATH fixed, root-owned entries"   path_ok
   check "auto memory off in env"                [ "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" = 1 ]
-  check "lead-claude sets PATH and memory env"  grep -q "export PATH=$FIXED_PATH CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 &&" "$(command -v lead-claude)"
+  check "lead-claude sets PATH and memory env"  grep -q "export PATH=$FIXED_PATH CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=/home/lead/.claude CLAUDE_CODE_SHELL=/nix/store/[^ ]*/bin/bash SHELL=/nix/store/[^ ]*/bin/bash &&" "$(command -v lead-claude)"
+  check "lead-claude shell pin = managed pin"   sh -c 'p=$(grep -o "SHELL=/nix/store/[^ ]*/bin/bash" "$1" | sort -u); [ "$(printf "%s\n" "$p" | wc -l)" = 1 ]' _ "$(command -v lead-claude)"
   # Empty start env, no user profile (review C8 M1). The live process env is
   # checked by vm-lead-env-probe.sh.
   check "lead-claude starts from env -i"        grep -q "/bin/env -i HOME=/home/lead USER=lead LOGNAME=lead" "$(command -v lead-claude)"
   check "lead-claude bash --noprofile --norc"   grep -q "bash --noprofile --norc -c" "$(command -v lead-claude)"
   check "lead-claude drops root with setpriv"   grep -q "setpriv --reuid=1001 --regid=1001" "$(command -v lead-claude)"
-  check "setpriv: no --init-groups"             bash -c '! grep -q -- "--init-groups" "$1"' _ "$(command -v lead-claude)"
+  check "setpriv: no --init-groups"             bash -c '! grep -v "^[[:space:]]*#" "$1" | grep -q -- "--init-groups"' _ "$(command -v lead-claude)"
   check "setpriv: lead gid and lead-sign only"  grep -q -- "--groups=1001,lead-sign " "$(command -v lead-claude)"
   check "setpriv: no caps, no new privileges"   grep -q -- "--inh-caps=-all --bounding-set=-all --no-new-privs" "$(command -v lead-claude)"
   check "lead-claude ends old lead processes"   grep -q "pkill -KILL -u 1001" "$(command -v lead-claude)"
@@ -191,7 +207,9 @@ if [ "$me" = 1001 ]; then
   check "no key in ~/.ssh"                      [ ! -e ~/.ssh/lead_signing ]
   expect_ok   "signer signs for lead"           sign_stdin lead-bundle
   expect_fail "signer refuses namespace file"   sign_stdin file
-  check "lead home 0700"                        [ "$(stat -c %a ~)" = 700 ]
+  check "lead home root:lead 0750"              [ "$(stat -c %a:%U:%G ~)" = 750:root:lead ]
+  check "7 rc files root-owned, empty"          rc_ok
+  check "no lead-created top-level file"        sh -c '[ -z "$(find ~ -maxdepth 1 -mindepth 1 -user lead \( -type f -o -type l \) -print -quit)" ]'
   check "managed rules"                         [ "$(stat -L -c %U /etc/claude-code/CLAUDE.md)" = root ]
   check "skill from /etc"                       [ "$(readlink ~/.claude/skills/rex-team)" = /etc/lead/skills/rex-team ]
   check "jj signs through lead-ssh-keygen"      grep -q 'program = "lead-ssh-keygen"' ~/.config/jj/config.toml

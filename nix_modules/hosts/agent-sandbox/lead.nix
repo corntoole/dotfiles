@@ -1,6 +1,13 @@
 # Lead and judge in the VM (plan section 10, option C; C5 in 10.10).
 #
-# - User `lead` (uid 1001, group lead, home 0700). The user starts the lead
+# - User `lead` (uid 1001, group lead). Home /home/lead is root:lead 0750
+#   (review C9 M1): lead cannot create or rename a top-level entry, so it
+#   cannot plant an rc file or a shell choice that the next session runs.
+#   createHome = false (update-users-groups.pl would chown/chmod the home at
+#   each activation); activation script leadHome (lead-home-setup.py) and
+#   tmpfiles own it. The top level holds lead-owned folders and empty
+#   root-owned rc files only; anything else is moved to
+#   /var/lib/lead-quarantine. The user starts the lead
 #   from a Mac Rex pane:  orb run -m agent-sandbox -u root lead-claude
 #   (as root: `orb run -u lead` runs the lead-writable ~/.bash_profile first;
 #   review C8 M1).
@@ -64,7 +71,12 @@ let
   # Env for every lead and judge Claude: the fixed PATH and no auto memory
   # (review C7 M1: all lead sessions share one memory folder, and Claude
   # loads its MEMORY.md at each start with no prompt).
-  claudeEnv = "export PATH=${fixedPath} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1";
+  # CLAUDE_CONFIG_DIR keeps Claude's global config in ~/.claude/.claude.json
+  # (nothing written at the top of the root-owned HOME). The shell is pinned
+  # to a store path (CLAUDE_CODE_SHELL, SHELL): a lead-owned settings.json
+  # env cannot override managed settings or the process env that way.
+  bashShell = "${pkgs.bashInteractive}/bin/bash";
+  claudeEnv = "export PATH=${fixedPath} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=/home/lead/.claude CLAUDE_CODE_SHELL=${bashShell} SHELL=${bashShell}";
   initEnv = "export PATH=${fixedPathTail} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1";
 
   # Lead scratch folder: not a dot folder, so the Write tool can use it
@@ -97,6 +109,15 @@ let
   # MultiEdit when the realpath of the target is under a denied path. Store
   # file, root-owned, absolute paths only.
   writeGuard = "${pkgs.python3}/bin/python3 -I ${./lead-write-guard.py}";
+
+  # Root-owned lead home (review C9 M1). Runs as root at each activation; dir
+  # fds only, never follows a lead path.
+  leadHomeSetup = lib.concatStringsSep " " [
+    "${pkgs.python3}/bin/python3 -I ${./lead-home-setup.py}"
+    "--home /home/lead --quarantine /var/lib/lead-quarantine"
+    "--lead-uid ${toString leadUid} --lead-gid ${toString leadUid}"
+    "--setpriv ${pkgs.util-linux}/bin/setpriv --env ${pkgs.coreutils}/bin/env"
+  ];
 
   # No subuid/subgid ranges: user namespaces with other uids would leave the
   # per-uid nft rules (review C5 M3). egress.nix also drops uids >= 1000
@@ -183,8 +204,8 @@ in
     isNormalUser = true;
     group = "lead";
     home = "/home/lead";
-    homeMode = "700";
-    createHome = true;
+    # Not created or chowned by NixOS: leadHome and tmpfiles own the home.
+    createHome = false;
     # Locked: access only via `orb run -u lead`.
     hashedPassword = "!";
   } // noSubIds;
@@ -233,7 +254,8 @@ in
     # /opt holds /opt/claude-code and orbstack-guest (sourced by /etc/profile).
     "d /opt 0755 root root -"
     # Reset modes at each boot (review C5 B1).
-    "z /home/lead 0700 lead lead -"
+    "d /home/lead 0750 root lead -"
+    "z /home/lead 0750 root lead -"
     "z /home/judge 0700 judge judge -"
     "d /home/lead/.claude 0700 lead lead -"
     "z /home/lead/.claude 0700 lead lead -"
@@ -242,6 +264,11 @@ in
     # root-owned; Edit on ~/.claude is denied below.
     "L+ /home/lead/.claude/skills/rex-team - - - - /etc/lead/skills/rex-team"
   ];
+  system.activationScripts.leadHome = {
+    deps = [ "users" "groups" ];
+    text = leadHomeSetup;
+  };
+
   systemd.services.rex-login-server.serviceConfig.ExecStartPost = [
     (sockOwner "rex-lead-sock-owner" leadSock)
   ];
@@ -331,6 +358,8 @@ in
     # covers a Claude that did not get claudeEnv.
     autoMemoryEnabled = false;
     env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
+    env.CLAUDE_CODE_SHELL = bashShell;
+    env.SHELL = bashShell;
     permissions = {
       disableBypassPermissionsMode = "disable";
       deny = [

@@ -897,3 +897,35 @@ plan 10.24 (C10 fixes, evidence, open items) in dotfiles. Then the user
 picks the M1 fix; after that, an Opus adversary review at medium effort as
 `judge`. The Mac lead does the VM build, the switch and the root probes
 after `lead-import`.
+
+### 10.24 C10 part 2 (VM lead, 2026-12-14): S5 (M1 fix), S2, S1b
+
+Bases: dotfiles `c10` f8e5db2a, skills `c10` 9f445c66. All on bookmark `c10`.
+
+| Slice | Result | Evidence |
+|---|---|---|
+| S1b (skills cc3d5ea1) | `collect`: the link target goes through `show()`. Vendored into `lead-skills/` (SOURCE = cc3d5ea1). | Lead-only. rex-team tests 161 OK (as agent). |
+| S2 | lead-import lists 120000/160000 entries as `PATH -> TARGET`, `dir/*` matches the bare component, SENSITIVE equals the vendored list (test). Lead fix: the link blob is read through the `git()` helper. | Lead-only. lead-transfer 43 OK (as agent). |
+| S5 | Root HOME + pin (user choice). See the commit description for the top-level inventory. | lead-home-setup 9 OK (as agent), `bash -n` on the probes, `nix-instantiate --parse` OK. No full `nix eval` in the VM (no nix daemon for lead or agent). Judge `gemini-4-hydrogen` (Pi/Radius, as agent; user choice, because `gemini-4-neon` fails in the judge Claude): PASS, no findings. Advisory only: the verdict comes from `/work`. |
+
+`~/.claude.json` (S5 c): lead-claude sets `CLAUDE_CONFIG_DIR=/home/lead/.claude`.
+The binary text names the config folder as "$CLAUDE_CONFIG_DIR or ~/.claude"
+and keeps `.claude.json` with it; with the variable set, nothing is written
+at the top of HOME. A root-made symlink was not used: the Claude code in the
+binary is not plain text, so the write path (temp file, rename, lock file
+next to the link) cannot be checked, and a rename in the root-owned HOME
+would fail. Migration: as lead (setpriv), `~/.claude.json` is hard-linked to
+`~/.claude/.claude.json` (no clobber) before the home becomes root-owned;
+login and trust state move with it. Live check for the Mac lead after the
+switch: `LEAD_CLAUDE_ALLOW_LEAD=1 lead-claude -p ...` as lead, then the login
+and trust state are kept and `~/.claude/.claude.json` changes.
+
+Open items:
+- `~/.claude` stays lead-writable. `~/.claude/settings.json` keys other than
+  `env` and hooks (for example `statusLine`, `apiKeyHelper`) and the
+  `session-env` folder were not checked in S5.
+- `NPM_CONFIG_PREFIX=/home/lead/.npm-global` stays in extraInit; the folder
+  goes to the quarantine (the lead uses no npm).
+- The write probe can only see the reply text: "no tool call" is found from
+  the missing deny text, not from a tool event (stream-json would be
+  stronger).
