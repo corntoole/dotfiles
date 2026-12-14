@@ -76,7 +76,11 @@ DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def say(msg):
-    print("lead-home-setup: " + msg, flush=True)
+    """One line on stderr. stdout belongs to Claude (lead-claude -p with JSON
+    output). Messages hold lead-chosen file names and go to the user's Mac
+    terminal, so every non-printable or non-ASCII character is escaped."""
+    line = str(msg).encode("unicode_escape").decode("ascii")
+    print("lead-home-setup: " + line, file=sys.stderr, flush=True)
 
 
 def lstat(name, dir_fd):
@@ -575,5 +579,19 @@ def main():
     return 0
 
 
+def run():
+    """main() with every error message sent through say(): a plain SystemExit
+    text or a traceback would print lead-chosen names unescaped."""
+    try:
+        return main()
+    except SystemExit as e:
+        if not isinstance(e.code, str):
+            raise
+        say("ERROR: " + e.code)
+    except Exception as e:
+        say("ERROR: %s: %s" % (type(e).__name__, e))
+    return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())
