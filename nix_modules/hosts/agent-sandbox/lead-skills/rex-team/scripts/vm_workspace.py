@@ -22,6 +22,10 @@ collect --src LEAD_DIR --name NAME --out PATCH
     untracked lead file, lead symlink/special/unreadable. Export stages in a
     .rex-team-staging-* dir in the host root's parent (not VM-visible); a crash
     can leave one behind, which is safe to delete.
+    Every symlink (lead tracked or VM) and every gitlink (a folder holding .git
+    or .jj, either side) is also listed in "sensitive" as "PATH -> TARGET"
+    (readlink text, or "gitlink"), whatever its name. A sensitive folder name
+    ("dir/*") also matches the bare path "dir" or "a/Dir" (case, Unicode-folded).
     The lead MUST read the JSON "rejected", "skipped" and "sensitive" lists
     before applying.
 
@@ -51,7 +55,11 @@ EXCLUDED = {".jj", ".git", "__pycache__"}
 # match is on the case-folded, Unicode-normalized path, because the Mac file
 # system (APFS) ignores case and normalization: .Claude/ and CLAUDE.MD load
 # there as .claude/ and CLAUDE.md (review C8 M3). Keep in step with
-# lead_import.py SENSITIVE (dotfiles).
+# lead_import.py SENSITIVE (dotfiles). A "dir/*" pattern also matches the bare
+# component ("a/.Claude" with nothing after it). Every symlink and every
+# gitlink (a folder holding .git or .jj) is listed in "sensitive" whatever its
+# name, as "PATH -> TARGET" (readlink text, or "gitlink"), because a link can
+# make a neutral folder act as .claude (review C9 M2).
 SENSITIVE = (
     # Agent instructions, settings, skills, MCP.
     ".claude/*", ".mcp.json", "claude.md", "claude.local.md", "agents.md", "skill.md",
@@ -69,6 +77,9 @@ SENSITIVE = (
     # Build and package files that run code.
     "*.nix", "flake.lock", "bin/*", "*.sh", "dot_config/*", "makefile", "justfile",
     "package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", ".cargo/*",
+    "nix_modules/*", "*.code-workspace", "conftest.py", "pyproject.toml", "setup.py",
+    "build.rs", "cargo.toml", "bunfig.toml", ".yarn/*", ".pnpmfile.cjs", "lefthook.yml",
+    ".config/mise.toml", "eslint.config.*",
 )
 _SENSITIVE_PATTERNS = tuple(sorted({q for p in SENSITIVE for q in (p, "*/" + p)}))
 
@@ -83,8 +94,10 @@ def _path_forms(path):
 
 def is_sensitive(path):
     import fnmatch
+    # "path/_" lets "dir/*" match a path that ends at the component "dir".
     return any(fnmatch.fnmatchcase(form, pat)
-               for form in _path_forms(path) for pat in _SENSITIVE_PATTERNS)
+               for probe in (path, path + "/_")
+               for form in _path_forms(probe) for pat in _SENSITIVE_PATTERNS)
 
 
 def sensitive_paths(paths):
@@ -182,6 +195,8 @@ class Tree:
     def __init__(self):
         self.files = {}      # rel -> (st_dev, st_ino) from the walk lstat
         self.dirs = set()
+        self.links = []      # (rel, readlink text) of VM symlinks
+        self.gitlinks = set()  # rel of VM folders holding .git or .jj
         self.problems = []   # (rel, kind, name_ok)
 
 
@@ -202,6 +217,8 @@ def walk(root_fd, budget, other_fold=None):
         groups = {}
         for entry in items:
             groups.setdefault(fold(entry.name), []).append(entry.name)
+        if prefix and any(fold(entry.name) in (".git", ".jj") for entry in items):
+            tree.gitlinks.add(prefix[:-1])
         for entry in items:
             name = entry.name
             budget.entry()
@@ -229,6 +246,10 @@ def walk(root_fd, budget, other_fold=None):
                 continue
             mode = info.st_mode
             if stat.S_ISLNK(mode):
+                try:
+                    tree.links.append((rel, os.readlink(name, dir_fd=fd)))
+                except OSError:
+                    tree.links.append((rel, "?"))
                 problem(rel, "symlink")
             elif stat.S_ISDIR(mode):
                 if depth + 1 > MAX_DEPTH:
@@ -574,7 +595,12 @@ def collect(src, name, out):
         vm_tree = walk(vm_fd, budget, other_fold=lead_fold)
 
         lead_files = {}
+        lead_links = []
         prefixes = set()
+        for rel in sorted(tracked_dirs):  # nested repo in the lead checkout
+            if lead.probe(rel)[0] == "dir" and any(
+                    os.path.lexists(src / rel / marker) for marker in (".git", ".jj")):
+                lead_links.append((rel, "gitlink"))
         for rel in sorted(tracked):
             kind, info, at = lead.probe(rel)
             if kind == "file":
@@ -582,6 +608,11 @@ def collect(src, name, out):
             elif kind in ("symlink", "special", "unreadable", "case", "dir"):
                 skipped.append({"path": show(rel), "reason": f"lead {kind}"})
                 prefixes.add(rel)
+                if kind == "symlink" and at == rel:
+                    try:
+                        lead_links.append((rel, os.readlink(src / rel)))
+                    except OSError:
+                        lead_links.append((rel, "?"))
 
         rejected = [{"path": rel if ok else repr(rel), "kind": kind}
                     for rel, kind, ok in vm_tree.problems]
@@ -667,12 +698,15 @@ def collect(src, name, out):
         os.close(lead_fd)
         if vm_fd is not None:
             os.close(vm_fd)
+    links = lead_links + vm_tree.links + [(rel, "gitlink") for rel in sorted(vm_tree.gitlinks)]
     return {
         "patch": str(out_resolved), "name": name,
         "changed": changed, "added": added, "removed": removed,
         "rejected": rejected, "skipped": skipped,
-        "sensitive": sensitive_paths(
-            [p for group in (changed, added, removed) for p in group if isinstance(p, str)]),
+        "sensitive": sorted(set(
+            sensitive_paths(
+                [p for group in (changed, added, removed) for p in group if isinstance(p, str)])
+            + [f"{show(rel)} -> {show(target)}" for rel, target in links])),
     }
 
 
