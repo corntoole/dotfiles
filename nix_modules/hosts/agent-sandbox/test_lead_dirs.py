@@ -122,6 +122,25 @@ class Case(unittest.TestCase):
         self.assertTrue(os.path.islink(self.p("repos", "r3", ".jj", "repo")))
         self.assertIsNone(self.qpath("repos"))
 
+    def test_git_hooks_moved(self):
+        self.w(self.p("repos", "r", ".git", "hooks", "pre-commit"), "evil")
+        self.w(self.p("repos", "r", ".git", "config"), "git")
+        outside = os.path.join(self.t.name, "outside-git")
+        self.w(os.path.join(outside, "hooks", "x"), "outside")
+        os.makedirs(self.p("repos", "r2"))
+        os.symlink(outside, self.p("repos", "r2", ".git"))
+        os.makedirs(self.p("repos", "r3", ".git"))
+        os.symlink(os.path.join(outside, "hooks"), self.p("repos", "r3", ".git", "hooks"))
+        r = self.run_mode()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.lexists(self.p("repos", "r", ".git", "hooks")))
+        self.assertEqual(self.rd(self.p("repos", "r", ".git", "config")), "git")
+        self.assertEqual(self.rd(self.qpath("repos", "r", ".git", "hooks", "pre-commit")), "evil")
+        # A linked .git is not followed; a linked hooks entry is moved as a link.
+        self.assertEqual(self.rd(os.path.join(outside, "hooks", "x")), "outside")
+        self.assertTrue(os.path.islink(self.p("repos", "r2", ".git")))
+        self.assertTrue(os.path.islink(self.qpath("repos", "r3", ".git", "hooks")))
+
     def test_repo_config_symlink_moved_not_followed(self):
         outside = os.path.join(self.t.name, "o.toml")
         self.w(outside, "o")

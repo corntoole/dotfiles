@@ -142,6 +142,7 @@ python3 -s -E scripts/rex_claude.py \
 - `--dry-run` prints the full argv as JSON and runs nothing.
 - After a real launch it prints the Rex JSON and warns on stderr: Claude Code may show a folder trust prompt in this pane; the user must answer it (the lead must not).
 - `rex_claude.py` launches host-side lead/judge panes (Claude Code on the Mac, no sandbox) and is exempt from the opt-out log. Use it only for lead and judge work; workers go through `rex_pi.py`.
+- VM-lead mode: managed settings set `allowManagedPermissionRulesOnly`, so a Claude worker pane as agent loses its `--settings` allow rules (publish, read-only jj/git) and would ask for each one. Managed settings also pin `PATH`, `JJ_CONFIG`, `GIT_CONFIG_*` for every Claude in the VM. Do not run Claude workers as agent; use Pi workers (`rex_pi.py`). The judge publish rule is the one managed allow rule.
 
 ### `collect` rejection kinds
 

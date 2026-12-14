@@ -106,12 +106,30 @@ let
     allowed-signers = "/var/lib/lead-signer/allowed_signers"
   '';
   leadGitConfig = pkgs.writeText "lead-gitconfig" "";
+  # Repo .git/config of colocated repos stays lead-writable (git needs it).
+  # Command-scope pins (GIT_CONFIG_COUNT beats repo config) for the keys that
+  # run a program on a plain git log/diff/status, plus pager variables (C11
+  # judge MAJOR-2). Open: filter drivers (.gitattributes + filter.*.clean)
+  # and diff.external are not pinned.
+  gitPins = {
+    GIT_CONFIG_COUNT = "3";
+    GIT_CONFIG_KEY_0 = "core.fsmonitor";
+    GIT_CONFIG_VALUE_0 = "false";
+    GIT_CONFIG_KEY_1 = "core.hooksPath";
+    GIT_CONFIG_VALUE_1 = "/dev/null";
+    GIT_CONFIG_KEY_2 = "core.pager";
+    GIT_CONFIG_VALUE_2 = "cat";
+    GIT_PAGER = "cat";
+    PAGER = "cat";
+  };
+  gitPinsExport = lib.concatStringsSep " "
+    (lib.mapAttrsToList (k: v: "${k}=${v}") gitPins);
 
   # claudeEnv is for the lead's Claude only. HOME, TMPDIR and
   # CLAUDE_CODE_TMPDIR are here and NOT in the managed env: managed settings
   # apply to every Claude in the VM (lead and judge) and these differ per
   # role (judge: /home/judge, /home/judge/.tmp).
-  claudeEnv = "export PATH=${fixedPath} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=/home/lead/.claude CLAUDE_CODE_SHELL=${bashShell} SHELL=${bashShell} PYTHONNOUSERSITE=${noUserSite} JJ_CONFIG=${leadJjConfig} GIT_CONFIG_GLOBAL=${leadGitConfig} HOME=/home/lead TMPDIR=${leadTmp} CLAUDE_CODE_TMPDIR=${leadClaudeTmp}";
+  claudeEnv = "export PATH=${fixedPath} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=/home/lead/.claude CLAUDE_CODE_SHELL=${bashShell} SHELL=${bashShell} PYTHONNOUSERSITE=${noUserSite} JJ_CONFIG=${leadJjConfig} GIT_CONFIG_GLOBAL=${leadGitConfig} ${gitPinsExport} HOME=/home/lead TMPDIR=${leadTmp} CLAUDE_CODE_TMPDIR=${leadClaudeTmp}";
 
   # Review C10 B1 (plan 10.26): ~/.claude is lead-writable, and one approved
   # Bash call could plant settings.json, CLAUDE.md, a skill and more that
@@ -456,6 +474,16 @@ in
     env.PYTHONNOUSERSITE = noUserSite;
     env.JJ_CONFIG = "${leadJjConfig}";
     env.GIT_CONFIG_GLOBAL = "${leadGitConfig}";
+    # Git pins (C11 judge MAJOR-2); the same values as claudeEnv.
+    env.GIT_CONFIG_COUNT = gitPins.GIT_CONFIG_COUNT;
+    env.GIT_CONFIG_KEY_0 = gitPins.GIT_CONFIG_KEY_0;
+    env.GIT_CONFIG_VALUE_0 = gitPins.GIT_CONFIG_VALUE_0;
+    env.GIT_CONFIG_KEY_1 = gitPins.GIT_CONFIG_KEY_1;
+    env.GIT_CONFIG_VALUE_1 = gitPins.GIT_CONFIG_VALUE_1;
+    env.GIT_CONFIG_KEY_2 = gitPins.GIT_CONFIG_KEY_2;
+    env.GIT_CONFIG_VALUE_2 = gitPins.GIT_CONFIG_VALUE_2;
+    env.GIT_PAGER = gitPins.GIT_PAGER;
+    env.PAGER = gitPins.PAGER;
     env.BASH_ENV = "";
     env.ENV = "";
     env.LD_PRELOAD = "";

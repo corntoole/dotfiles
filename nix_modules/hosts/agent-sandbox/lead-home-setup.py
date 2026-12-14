@@ -32,7 +32,7 @@ lead code into later approved commands: every entry of ~/.config moves (jj
 reads the root-owned JJ_CONFIG instead; nothing else in this repo needs
 ~/.config), ~/.local keeps only `state`, and ~/repos/<r>/.jj/repo/config.toml
 moves (a jj repo config can set a pager, diff tool, fix.tools and the
-signing program, and beats JJ_CONFIG). Links on the way are never followed.
+signing program, and beats JJ_CONFIG). ~/repos/<r>/.git/hooks moves too. Links on the way are never followed.
 .git/config of colocated repos is NOT touched (git needs it) and stays
 lead-writable: open item. A missing folder is skipped.
 
@@ -397,6 +397,26 @@ def lead_dirs(a):
                 finally:
                     for f in fds:
                         os.close(f)
+                # ~/repos/<r>/.git/hooks: git runs these (C11 judge MAJOR-2);
+                # jj does not need them. The whole folder moves; git works
+                # without it. core.hooksPath=/dev/null (lead.nix gitPins) is
+                # the second layer. .git/config stays (open item).
+                gfd = None
+                try:
+                    r_fd = open_sub(r, rfd)
+                    if r_fd is not None:
+                        try:
+                            gfd = open_sub(".git", r_fd)
+                        finally:
+                            os.close(r_fd)
+                    if gfd is not None:
+                        if os.fstat(gfd).st_dev != hdev:
+                            raise SystemExit("~/repos/%s/.git is on another filesystem" % r)
+                        if lstat("hooks", gfd) is not None:
+                            q.move_to("hooks", gfd, ("home", "repos", r, ".git"))
+                finally:
+                    if gfd is not None:
+                        os.close(gfd)
         finally:
             os.close(rfd)
     finally:
