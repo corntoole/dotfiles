@@ -6,6 +6,21 @@
 # lead.nix adds user `lead` (uid 1001) and the Rex login server (plan s10).
 { config, lib, pkgs, modulesPath, ... }:
 
+let
+  # nixos-25.11 has CUE 0.15.1; the gpas-spec schema needs 0.17. This is the
+  # official static release, the same version as the gpas-spec CI.
+  cueRelease = pkgs.stdenvNoCC.mkDerivation rec {
+    pname = "cue";
+    version = "0.17.1";
+    src = pkgs.fetchurl {
+      url = "https://github.com/cue-lang/cue/releases/download/v${version}/cue_v${version}_linux_arm64.tar.gz";
+      hash = "sha256-DXKb4w1SyVLKOPydy2ksqgnYRj+gtk31eBMSd5GD+80=";
+    };
+    sourceRoot = ".";
+    dontStrip = true;
+    installPhase = "install -D -m755 cue $out/bin/cue";
+  };
+in
 {
   imports = [
     "${modulesPath}/virtualisation/lxc-container.nix"
@@ -27,7 +42,10 @@
     fd
     jq
     curl
-    python3
+    # jsonschema and cue: the gpas-spec validation suite. Short term; the plan
+    # is to give repo-specific tools with devenv.sh.
+    (python3.withPackages (ps: [ ps.jsonschema ]))
+    cueRelease
     nodejs_22
     gnumake
     tree
