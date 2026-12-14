@@ -1010,3 +1010,110 @@ m7 (new m4).
 Order: VM lead run as for C10 (brief from the Mac lead), one writer for
 `lead.nix`; then the Mac lead builds, switches and runs the probes; then an
 Opus adversary review at medium effort.
+
+### 10.27 C11 results (VM lead, 2026-12-14)
+
+Bases: dotfiles `1ba6659c`, skills `cc3d5ea1`. Bookmark `c11` on both.
+Workers: Pi panes as agent (Radius). Judges: Claude Sonnet medium as `judge`.
+
+| Slice | Commit | Result | Evidence |
+|---|---|---|---|
+| F1 | none | Claude Code 2.1.345 research (binary text only; no doc egress). | Finder Pi claude-sonnet-5-5 medium. Key names checked by the lead with `grep -a -c`. |
+| S5 | dotfiles 35615cec | Write guard checks every path field, fails closed on unknown shapes, denies `.git`/`.jj` at any depth. | test_lead_write_guard 8 OK (agent). Lead review. |
+| S4 | dotfiles a9e8a24a | lead-import marks changed paths below any link of the incoming tip trees (link path or in-repo target, chains to 8), limits refuse; m6 names. | test_lead_transfer 52 OK (agent). Lead review. |
+| S3 | skills 10ec2799 | Lead runs the scripts with `python3 -s -E`; m6 names. | rex-team 162 OK (agent). Lead-only. |
+| S1 support | skills 5ff83bc1 | `worker_result.py publish` refuses uid 1001 (the managed judge rule covers every Claude). | rex-team 163 OK (agent). |
+| S1 | dotfiles fff725db | Root cleans `~/.claude` at each lead-claude start (keep list, quarantine, root `skills`, `projects/*/` steering names), sticky root:lead 01770 with root placeholders; managed `allowManagedPermissionRulesOnly`, `strictKnownMarketplaces: []`, `disableSideloadFlags`, one managed allow rule (judge publish), role-neutral env pins; m3. | 30 OK (agent), `nix-instantiate --parse`. |
+| Vendor | dotfiles 8e147895, 76eb8bf7 | `lead-skills/` = skills 5a80a6c2. | transfer 52 OK (SENSITIVE equality), vendored rex-team 163 OK (agent). |
+| S2 | dotfiles a9f5857f | `JJ_CONFIG` (store copy of the old lead jj config), empty `GIT_CONFIG_GLOBAL`; at each start `~/.config/*`, `~/.local/*` except `state`, `~/repos/*/.jj/repo/config.toml` to the quarantine. | 52 OK (agent). |
+| S6 | dotfiles fd4b539d | Probes: hostile plant probe (root), stream-json write probe with one target per layer, lead layout probe, `clean()` printable only (m4). | `bash -n`, `ast.parse` (agent). Not run live. Lead review. |
+| Fix | dotfiles 76eb8bf7, skills 5a80a6c2 | Judge MAJOR-2: `GIT_CONFIG_COUNT` pins (core.fsmonitor, core.hooksPath, core.pager), `GIT_PAGER`/`PAGER`; `~/repos/*/.git/hooks` to the quarantine. MAJOR-1 written as a limit (tools.md). | 53 OK (agent). |
+
+Judges: S1+S2 Claude Sonnet medium as judge: FAIL (MAJOR-1: managed
+settings also hit Claude panes as agent; MAJOR-2: `.git/config` and
+`.git/hooks`). Recheck on the fix: PASS (MINOR: filter drivers,
+`diff.external`, `core.sshCommand`, aliases stay open; hooks can come back
+in a session, `core.hooksPath` covers it; no test of the Nix text).
+
+F1 answers (short; evidence in the F1 result, binary text):
+- a. `allowManagedPermissionRulesOnly`: known; user, project, local,
+  `--settings` rules and `--allowedTools` allows are ignored. Effect on
+  `defaultMode` and `additionalDirectories`: unclear. `strictKnownMarketplaces`:
+  known, managed-only allowlist; an allowlist also turns off the
+  `~/.claude/skills` "skills-dir plugin" scan. Also known:
+  `disableSideloadFlags`, `blockedMarketplaces`, `strictPluginOnlyCustomization`.
+- b. Command keys: `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`,
+  `gcpAuthRefresh`, `otelHeadersHelper`, `proxyAuthHelper` (highest source
+  only), `statusLine` (off with `disableAllHooks`), `fileSuggestion`, hooks,
+  plugins, `mcpServers`. No managed key that turns `statusLine` or the
+  helpers off without side effects: the start-time quarantine and the
+  sticky placeholder cover them.
+- c. Settings `env` reaches the process and Bash. Managed vs user per key:
+  unclear (live test). Claude Code runs files from `session-env`,
+  `shell-snapshots`, `jobs`, `daemon`, `daemon.json`, `rm-guard` with no
+  prompt: not on the keep list.
+- d. Reads at start: `settings.json`, `CLAUDE.md`, `rules/`, `skills/`,
+  `commands/`, `agents/`, `output-styles/`, `keybindings.json`, `plugins/`,
+  `projects/*/` memory (auto memory is off). Writes: `.claude.json`,
+  `.credentials.json` (+ locks), `history.jsonl`, `.last-cleanup`,
+  `projects/`, `sessions/`, `shell-snapshots/`, `session-env/`, ...
+- e. Sticky root config folder: UNCLEAR in the text; settings save failures
+  are soft. Decision: sticky ON (`claudeDirSticky = true`); the Mac lead
+  tests it live and sets it false if Claude fails (then the start-time
+  quarantine alone is the fix: a planted file works only in the session
+  that planted it).
+
+Live tests for the Mac lead after the switch (as root unless named):
+1. Start `lead-claude` (root). Claude starts with `~/.claude` root:lead
+   01770; login and trust state kept (`.claude.json`, `.credentials.json`);
+   `/rex-team` skill still loads (strictKnownMarketplaces turns off the
+   skills-dir plugin scan; normal skills must still load); a theme change or
+   "always allow" gives a soft error only. If Claude fails: set
+   `claudeDirSticky = false`, rebuild.
+2. The quarantine has one `<time>/` per start with `claude/` and `home/`.
+3. Probes: `vm-lead-env-probe.sh` (root, with `vm-lead-probe-support.py`
+   beside it), then in a lead session `vm-lead-probe.sh` and
+   `vm-lead-write-probe.sh`.
+4. As lead in a session: `echo $JJ_CONFIG $GIT_CONFIG_GLOBAL $GIT_CONFIG_COUNT`;
+   `jj config list` shows user lead and the signing keys; `jj log`; a signed
+   `jj commit` (lead-ssh-keygen, signer socket); `lead-export` of a test
+   bookmark and `lead-import --dry-run` on the Mac; `git status` in a
+   colocated repo.
+5. A judge smoke run (`rex_claude.py --judge`): the managed publish rule
+   text equals the judge command (store path of `/etc/lead/skills/rex-team`
+   resolved), Read/Grep/Glob work with the pane's own allow rules ignored.
+6. As lead: `python3 -I worker_result.py publish ...` refuses uid 1001.
+
+Open items:
+- `.git/config` of colocated repos stays lead-writable: filter drivers
+  (`.gitattributes` + `filter.*`), `diff.external`, `diff.*.textconv`,
+  `core.sshCommand`, `core.editor`, aliases (judge recheck MINOR-1).
+- Kept data is lead text that Claude reads: `.claude.json` (user MCP
+  servers are blocked; old per-project `allowedTools`?), transcripts on
+  `--resume`, `todos`, `tasks`. `~/.local/state/rex-team` dispatch records
+  steer the lead's tools. `~/.cache` and `~/.optmem` are not cleaned.
+- `allowManagedPermissionRulesOnly` and `defaultMode` /
+  `additionalDirectories`: unclear (F1 a); covered by the sticky
+  placeholder only.
+- Claude worker panes as agent are not supported in VM-lead mode (judge
+  MAJOR-1; tools.md).
+- No unit test of the Nix text (managed env = claudeEnv values, rule text).
+- `lead-signing-setup` (lead-transfer.nix) still writes
+  `~/.config/jj/config.toml`; it is quarantined at each start.
+- `.jj/workspace-config.toml` (newer jj) and secondary workspaces: not
+  handled.
+
+Memory candidates (facts for the Mac lead):
+- Managed settings in the VM apply to every Claude (lead, judge, any agent
+  Claude): only role-neutral values there; per-role values in claudeEnv or
+  the judge pane env.
+- With `allowManagedPermissionRulesOnly`, a pane's `--settings` and
+  `--allowedTools` allow rules are ignored: managed `permissions.allow` is
+  the only allow list (now: the judge publish rule).
+- Claude Code 2.1.345 runs files from `session-env`, `shell-snapshots`,
+  `jobs`, `daemon`, `daemon.json`, `rm-guard` in the config folder with no
+  prompt.
+- `vm_workspace.py collect` diffs against the lead checkout: collect against
+  a jj workspace at the export commit, or the patch reverts other slices.
+- In VM-lead mode, `mkdir` in `/work` as lead is denied: make folders with
+  `vm_run.py -- mkdir`.
