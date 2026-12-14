@@ -394,7 +394,10 @@ class LeadTransferTest(unittest.TestCase):
         self.assertEqual(self._commit_all(), [".claude -> docs/cfg"])
         link.unlink()
         self._write_paths(".claude/settings.json")
-        self.assertEqual(self._commit_all(), [".claude", ".claude/settings.json"])
+        # The last lead ref still has the link, so the new file is labelled too.
+        self.assertEqual(self._commit_all(), [
+            ".claude", ".claude/settings.json (below link .claude -> docs/cfg)",
+        ])
 
     def test_paths_below_tip_links_with_outside_targets(self):
         # A tip cannot contain both a link and its descendant, so commit the
@@ -431,7 +434,148 @@ class LeadTransferTest(unittest.TestCase):
         self.f.export()
         rec = self.f.do_import("dotfiles-2")
         self.assertEqual(rec["result"], "accepted", rec)
-        self.assertEqual(rec["sensitive"], ["link0 -> link1 (link chain exceeds 8 steps)"])
+        self.assertEqual(rec["sensitive"], ["link0 -> link1 (link chain exceeds 8 steps or a size limit)"])
+
+    def test_link_target_in_other_letter_case(self):
+        os.symlink("CFG", self.f.lead / ".claude")
+        self._commit_all()
+        self._write_paths("cfg/settings.json")
+        self.assertEqual(self._commit_all(), ["cfg/settings.json (below link .claude -> CFG)"])
+
+    def test_dot_dot_after_a_link(self):
+        (self.f.lead / "sub").mkdir()
+        os.symlink("deep/x/y", self.f.lead / "sub/l")
+        os.symlink("sub/l/../cfg", self.f.lead / ".claude")
+        self._commit_all()
+        self._write_paths("sub/deep/x/cfg/settings.json")
+        self.assertEqual(self._commit_all(), [
+            "sub/deep/x/cfg/settings.json (below link .claude -> sub/l/../cfg)",
+        ])
+
+    def test_link_only_in_local_ref(self):
+        os.symlink("cfg", self.f.main / ".claude")
+        sh("git", "add", ".claude", cwd=self.f.main)
+        sh("git", "commit", "-q", "-m", "link", cwd=self.f.main)
+        self._write_paths("cfg/settings.json")
+        self.assertEqual(self._commit_all(), ["cfg/settings.json (below link .claude -> cfg)"])
+
+    def test_link_only_in_lead_ref(self):
+        os.symlink("cfg", self.f.lead / ".claude")
+        self._commit_all()
+        sh("git", "checkout", "-q", "-b", "other", "HEAD^", cwd=self.f.lead)
+        self._write_paths("cfg/settings.json")
+        sh("git", "add", "-A", cwd=self.f.lead)
+        sh("git", "commit", "-q", "-m", "target", cwd=self.f.lead)
+        self.f.export(bookmarks=("other",))
+        rec = self.f.do_import("dotfiles-2")
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual(rec["sensitive"], ["cfg/settings.json (below link .claude -> cfg)"])
+
+    def test_same_link_in_many_refs_counts_once(self):
+        os.symlink("a.txt", self.f.main / "lnk")
+        sh("git", "add", "lnk", cwd=self.f.main)
+        sh("git", "commit", "-q", "-m", "link", cwd=self.f.main)
+        sh("git", "branch", "copy", cwd=self.f.main)
+        (self.f.main / "b.txt").write_text("x\n")
+        sh("git", "add", "b.txt", cwd=self.f.main)
+        sh("git", "commit", "-q", "-m", "more", cwd=self.f.main)
+        self.f.commit("one\n")
+        self.f.export()
+        with unittest.mock.patch.object(lead_import, "MAX_OTHER_LINKS", 1):
+            rec = self.f.do_import("dotfiles-1")
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual(rec["sensitive"], ["a.txt (below link lnk -> a.txt)"])
+
+    def _main_link(self, rel, target):
+        os.symlink(target, self.f.main / rel)
+        sh("git", "add", rel, cwd=self.f.main)
+        sh("git", "commit", "-q", "-m", "link", cwd=self.f.main)
+
+    def test_link_target_in_other_unicode_form(self):
+        os.symlink("caf\u00e9", self.f.lead / ".claude")
+        self._commit_all()
+        self._write_paths("cafe\u0301/settings.json")
+        hits = self._commit_all()
+        self.assertEqual(len(hits), 1, hits)
+        self.assertIn("(below link .claude -> ", hits[0])
+
+    def test_link_out_of_the_repo_and_back(self):
+        absolute = f"{os.path.realpath(self.f.main)}/cfg2"
+        for rel, target in ((".claude", "../MAIN/cfg1"), (".agents", absolute)):
+            os.symlink(target, self.f.lead / rel)
+        self._commit_all()
+        self._write_paths("cfg1/settings.json", "cfg2/x.md")
+        self.assertEqual(self._commit_all(), [
+            "cfg1/settings.json (below link .claude -> ../MAIN/cfg1)",
+            f"cfg2/x.md (below link .agents -> {absolute})",
+        ])
+
+    def test_link_only_in_detached_head(self):
+        sh("git", "checkout", "-q", "--detach", cwd=self.f.main)
+        self._main_link(".claude", "cfg")
+        os.unlink(self.f.main / ".claude")  # only HEAD has it
+        self._write_paths("cfg/settings.json")
+        self.assertEqual(self._commit_all(), ["cfg/settings.json (below link .claude -> cfg)"])
+
+    def test_link_only_on_disk(self):
+        os.symlink("cfg", self.f.main / ".claude")
+        self._write_paths("cfg/settings.json")
+        self.assertEqual(self._commit_all(), ["cfg/settings.json (below link .claude -> cfg)"])
+
+    def test_same_path_with_other_targets_in_other_refs(self):
+        self._main_link(".claude", "one")
+        sh("git", "branch", "old", cwd=self.f.main)
+        os.unlink(self.f.main / ".claude")
+        self._main_link(".claude", "two")
+        self._write_paths("one/x", "two/x")
+        self.assertEqual(self._commit_all(), [
+            "one/x (below link .claude -> one)", "two/x (below link .claude -> two)",
+        ])
+
+    def test_other_refs_over_a_limit_do_not_refuse(self):
+        for i in range(4):
+            (self.f.main / f"f{i}").write_text("x\n")
+        sh("git", "add", "-A", cwd=self.f.main)
+        sh("git", "commit", "-q", "-m", "many", cwd=self.f.main)
+        self.f.commit("one\n")
+        self.f.export()
+        with unittest.mock.patch.object(lead_import, "MAX_TREE_ENTRIES", 3):
+            rec = self.f.do_import("dotfiles-1")
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual(rec["sensitive"], ["link scan incomplete: HEAD exceeds a limit"])
+
+    def test_long_links_and_case_fan_out_are_bounded(self):
+        import time
+        blob = self.f.root / "blob"
+
+        def add(path, text):
+            blob.write_text(text)
+            oid = sh("git", "hash-object", "-w", str(blob), cwd=self.f.lead).strip()
+            sh("git", "update-index", "--add", "--cacheinfo", f"120000,{oid},{path}", cwd=self.f.lead)
+
+        for level in range(6):
+            for name in (f"L{level}", f"l{level}"):
+                add(name, f"l{level + 1}/" + "d/" * 120 + name)
+        for top in range(100):
+            add(f"top{top}", "l0/" + "d/" * 120)
+        add("long", "a/" * 2000)
+        sh("git", "commit", "-q", "-m", "links", cwd=self.f.lead)
+        self.f.export()
+        start = time.monotonic()
+        rec = self.f.do_import("dotfiles-1")
+        self.assertLess(time.monotonic() - start, 60)
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertIn(f"long -> {'a/' * 2000} (link chain exceeds 8 steps or a size limit)",
+                      rec["sensitive"])
+
+    def test_gpas_spec_import(self):
+        self.assertEqual(lead_import.REPOS["gpas-spec"],
+                         lead_import.HOME / "Projects/personal/corntoole/gpas-spec")
+        self.f.commit("one\n")
+        self.f.export(repo="gpas-spec")
+        rec = self.f.do_import("gpas-spec-1", repos={"gpas-spec": self.f.main})
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual((rec["repo"], rec["seq"]), ("gpas-spec", 1))
 
     def test_tip_tree_and_symlink_limits_refuse(self):
         os.symlink("a.txt", self.f.lead / "link1")
@@ -568,6 +712,20 @@ class SeedCloneTest(unittest.TestCase):
         self.assertEqual(sorted(branches), ["feat-x", "main"])  # not "private"
         self.assertTrue((into / ".jj").is_dir())
         self.assertEqual(self.f.log_lines()[-1]["event"], "seed")
+
+    def test_seed_and_clone_gpas_spec(self):
+        import contextlib
+        import io
+        self.lead_seed.REPOS = {"gpas-spec": self.f.main}
+        out = self.f.root / "gpas.bundle"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(self.lead_seed.main(["--out", str(out), "gpas-spec", "main"]), 0)
+        sha = json.loads(buf.getvalue().splitlines()[0])["sha256"]
+        into = self.f.root / "repos/gpas-spec"
+        self.assertEqual(self.lead_clone.main(
+            ["--bundle", str(out), "gpas-spec", sha, "--into", str(into)]), 0)
+        self.assertTrue((into / ".jj").is_dir())
 
     def test_seed_unknown_branch(self):
         with self.assertRaises(SystemExit):
