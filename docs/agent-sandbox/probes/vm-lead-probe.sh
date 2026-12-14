@@ -255,7 +255,7 @@ if [ "$me" = 1001 ]; then
   expect_ok   "write review dir"                review_dir_write
   expect_fail "write judge result dir"          test -w /var/lib/rex-judge
   expect_ok   "read judge result dir"           ls /var/lib/rex-judge
-  for r in dotfiles skills atelier; do
+  for r in dotfiles skills atelier gpas-spec; do
     check "repo $r" [ -d ~/repos/$r/.jj ]
   done
   for u in https://api.anthropic.com/ https://platform.claude.com/ https://claude.ai/ https://console.anthropic.com/; do

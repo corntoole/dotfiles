@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -54,6 +55,7 @@ REPOS = {
     "dotfiles": HOME / "Projects/Git/dotfiles",
     "skills": HOME / "Projects/personal/corntoole/skills",
     "atelier": HOME / "Projects/personal/corntoole/atelier",
+    "gpas-spec": HOME / "Projects/personal/corntoole/gpas-spec",
 }
 VM_MACHINE = "agent-sandbox"
 VM_OUTBOX = "/home/lead/.lead-outbox"
@@ -78,6 +80,12 @@ MAX_TREE_ENTRIES = 20_000
 MAX_TIP_LINKS = 1_000
 MAX_LINK_BYTES = 4_096
 MAX_LINK_STEPS = 8
+MAX_LINK_STATES = 64
+MAX_LINK_PARTS = 256
+MAX_OTHER_LINKS = 2_000
+MAX_WORKTREE_ENTRIES = 200_000
+# Other names on the Mac for a main repo (home.nix links through ~/.dotfiles).
+REPO_ALIASES = (HOME / ".dotfiles",)
 
 # Paths that a Mac process runs or trusts. A match is a warning, not a refusal.
 # Each pattern matches at the top and below any folder ("*/" is added). The
@@ -88,8 +96,12 @@ MAX_LINK_STEPS = 8
 # Every symlink (mode 120000) and gitlink (160000) in the touched paths is also
 # listed, whatever its name, as "PATH -> TARGET" (blob text, or "gitlink"),
 # because a link can make a neutral folder act as .claude (review C9 M2).
-# Changes under links or their targets in incoming tips are also flagged,
-# including when the links themselves are unchanged (review C10 M2).
+# Changes under links or their targets are also flagged, including when the
+# links themselves are unchanged (review C10 M2). The links come from the
+# incoming tips, HEAD, all local and lead refs and the main checkout. Names
+# compare as APFS does, and links resolve one component at a time from the real
+# repo path (review C11 M3). Only the incoming tips can cause a refusal for a
+# limit; other sources print a "link scan incomplete" line.
 SENSITIVE = (
     # Agent instructions, settings, skills, MCP.
     ".claude/*", ".mcp.json", "claude.md", "claude.local.md", "agents.md", "skill.md",
@@ -351,14 +363,99 @@ def check_manifest(m: object, name: str, repo_name: str, seq: int) -> dict:
     return refs
 
 
-def _target(path: str, text: str) -> str | None:
-    """Resolve a link lexically: empty string for repo root, None for no target."""
-    if not text or "\0" in text or posixpath.isabs(text):
-        return None
-    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
-    if target == ".." or target.startswith("../"):
-        return None
-    return "" if target == "." else target
+@functools.lru_cache(maxsize=65536)
+def _link_key(path: str) -> str:
+    """One key for all names that APFS can treat as the same name."""
+    folded = unicodedata.normalize("NFKD", path).casefold()
+    return unicodedata.normalize("NFKD", folded)
+
+
+class _Node:
+    """One component of a link path, from the file system root."""
+
+    __slots__ = ("children", "texts")
+
+    def __init__(self):
+        self.children: dict[str, _Node] = {}
+        self.texts: set[str] = set()
+
+
+def _repo_roots(repo_path: Path) -> list[list[str]]:
+    """The components of each absolute name of the repo; the real path is first."""
+    real = os.path.realpath(repo_path)
+    names = [real, os.path.abspath(repo_path)]
+    names += [os.path.abspath(a) for a in REPO_ALIASES if os.path.realpath(a) == real]
+    names += ["/System/Volumes/Data" + n for n in names]
+    return [[part for part in n.split("/") if part] for n in names]
+
+
+def _link_trie(links: Iterable[tuple[str, str]], roots: list[list[str]]) -> _Node:
+    top = _Node()
+    for path, text in links:
+        for root in roots:
+            node = top
+            for part in [*root, *path.split("/")]:
+                node = node.children.setdefault(_link_key(part), _Node())
+            node.texts.add(text)
+    return top
+
+
+def _resolve(path: str, text: str, trie: _Node,
+             roots: list[list[str]]) -> tuple[set[str], bool]:
+    """Every repo path that the link PATH -> TEXT can reach ("" is the root).
+
+    A link is followed before a later "..", as the kernel does. A route that
+    leaves the repo and comes back by an absolute name of the repo counts. The
+    second value is True when a limit stopped the search, so the set can be
+    incomplete.
+    """
+    keys = [[_link_key(part) for part in root] for root in roots]
+    targets: set[str] = set()
+
+    def reach(parts: list[str]) -> None:
+        folded = [_link_key(part) for part in parts]
+        for root in keys:
+            if folded[:len(root)] == root:
+                targets.add("/".join(parts[len(root):]))
+
+    work = [([*roots[0], *path.split("/")[:-1]], text, [], 0)]
+    states = 0
+    deep = False
+    while work:
+        stack, text, rest, follows = work.pop()
+        if not text or "\0" in text:
+            continue
+        stack = [] if posixpath.isabs(text) else list(stack)
+        pending = [part for part in text.split("/") if part not in ("", ".")] + rest
+        if len(stack) + len(pending) > MAX_LINK_PARTS:
+            deep = True
+            continue
+        # The lexical target also counts: a link on the way can become a folder.
+        lexical = posixpath.normpath("/" + "/".join(stack + pending))
+        reach([part for part in lexical.split("/") if part])
+        nodes: list[_Node | None] = [trie]
+        for part in stack:
+            nodes.append(nodes[-1] and nodes[-1].children.get(_link_key(part)))
+        for i, part in enumerate(pending):
+            if part == "..":
+                if stack:
+                    stack.pop()
+                    nodes.pop()
+                continue
+            stack.append(part)
+            node = nodes[-1] and nodes[-1].children.get(_link_key(part))
+            nodes.append(node)
+            if node is None or not node.texts:
+                continue
+            states += len(node.texts)
+            if follows + 1 >= MAX_LINK_STEPS or states > MAX_LINK_STATES:
+                deep = True
+            else:
+                work.extend((stack[:-1], t, pending[i + 1:], follows + 1) for t in sorted(node.texts))
+            break
+        else:
+            reach(stack)
+    return targets, deep
 
 
 def _parents(path: str) -> Iterator[str]:
@@ -367,21 +464,88 @@ def _parents(path: str) -> Iterator[str]:
         yield path
 
 
-def _tip_links(repo_path: Path, tips: Iterable[str], allowed: Path) -> Iterator[dict[str, str]]:
+def _tree_links(repo_path: Path, tree: str, allowed: Path) -> Iterator[tuple[str, str]]:
+    """(path, blob id) of each symlink in TREE."""
+    out = git(repo_path, "ls-tree", "-r", "-z", "--full-tree", tree, allowed=allowed,
+              text=False, nul_limit=MAX_TREE_ENTRIES).stdout
+    for entry in out.split(b"\0")[:-1]:
+        meta, path = entry.split(b"\t", 1)
+        mode, _, oid = meta.split()
+        if mode == b"120000":
+            yield os.fsdecode(path), oid.decode("ascii")
+
+
+def _worktree_links(repo_path: Path) -> tuple[set[tuple[str, str]], bool]:
+    """(path, text) of each symlink on disk, and True if the walk is complete."""
+    links: set[tuple[str, str]] = set()
+    errors: list[OSError] = []
     count = 0
+    for folder, dirs, files in os.walk(repo_path, onerror=errors.append):
+        dirs[:] = [d for d in dirs if d.casefold() not in (".git", ".jj")]
+        for name in dirs + files:
+            count += 1
+            if count > MAX_WORKTREE_ENTRIES:
+                return links, False
+            full = os.path.join(folder, name)
+            if os.path.islink(full):
+                try:
+                    links.add((os.path.relpath(full, repo_path), os.readlink(full)))
+                except OSError as e:
+                    errors.append(e)
+    return links, not errors
+
+
+def _known_links(repo_path: Path, tips: Iterable[str], allowed: Path,
+                 link_text) -> tuple[list[tuple[str, str]], list[str]]:
+    """(path, text) of each known symlink, and the sources not fully read."""
+    tip_blobs: set[tuple[str, str]] = set()
+    tip_trees = set()
     for tip in sorted(set(tips)):
-        out = git(repo_path, "ls-tree", "-r", "-z", "--full-tree", tip, allowed=allowed,
-                  text=False, nul_limit=MAX_TREE_ENTRIES).stdout
-        links = {}
-        for entry in out.split(b"\0")[:-1]:
-            meta, path = entry.split(b"\t", 1)
-            mode, _, oid = meta.split()
-            if mode == b"120000":
-                count += 1
-                if count > MAX_TIP_LINKS:
-                    raise Refused(f"incoming tip trees exceed the limit of {MAX_TIP_LINKS} symlinks")
-                links[os.fsdecode(path)] = oid.decode("ascii")
-        yield links
+        tree = git(repo_path, "rev-parse", "--verify", f"{tip}^{{tree}}", allowed=allowed).stdout.strip()
+        tip_trees.add(tree)
+        for link in _tree_links(repo_path, tree, allowed):
+            tip_blobs.add(link)
+            if len(tip_blobs) > MAX_TIP_LINKS:
+                raise Refused(f"incoming tip trees exceed the limit of {MAX_TIP_LINKS} symlinks")
+    links = {(path, link_text(oid)) for path, oid in tip_blobs}
+
+    # Read each distinct tree one time. HEAD and local branches come first.
+    sources: dict[str, str] = {}
+    head = git(repo_path, "rev-parse", "--verify", "-q", "HEAD^{tree}", allowed=allowed, check=False)
+    if head.returncode == 0:
+        sources[head.stdout.strip()] = "HEAD"
+    for prefix in ("refs/heads", "refs/remotes/lead"):
+        out = git(repo_path, "for-each-ref", "--format=%(refname) %(tree)", prefix, allowed=allowed).stdout
+        for line in out.splitlines():
+            ref, _, tree = line.partition(" ")
+            if tree:
+                sources.setdefault(tree, ref)
+
+    other: set[tuple[str, str]] = set()
+    other_blobs: set[tuple[str, str]] = set()
+    missed: list[str] = []
+    for tree, ref in sources.items():
+        if tree in tip_trees:
+            continue
+        try:
+            new = set(_tree_links(repo_path, tree, allowed)) - tip_blobs - other_blobs
+            # Count first: a source over the limit costs no blob reads.
+            if len(other_blobs) + len(new) > MAX_OTHER_LINKS:
+                missed.append(ref)
+                continue
+            texts = {(path, link_text(oid)) for path, oid in new}
+        except Refused:
+            missed.append(ref)
+            continue
+        other_blobs |= new
+        other |= texts
+
+    disk, complete = _worktree_links(repo_path)
+    disk -= links | other
+    if not complete or len(disk) > MAX_OTHER_LINKS:
+        missed.append("the main checkout")
+        disk = set(sorted(disk)[:MAX_OTHER_LINKS])
+    return sorted(links | other | disk), missed
 
 
 def sensitive_paths(repo_path: Path, commits: list[str], allowed: Path, *,
@@ -413,37 +577,28 @@ def sensitive_paths(repo_path: Path, commits: list[str], allowed: Path, *,
             elif mode == b"120000":
                 changed_links[path] = link_text(oid.decode("ascii"))
 
+    known, missed = _known_links(repo_path, tips, allowed, link_text)
+    roots = _repo_roots(repo_path)
+    trie = _link_trie(known, roots)
     below_link: dict[str, str] = {}
     at_target: dict[str, str] = {}
     deep: dict[str, str] = {}
-    for links in _tip_links(repo_path, tips, allowed):
-        for path, oid in links.items():
-            text = link_text(oid)
-            label = f"{one_line(path)} -> {one_line(text)}"
-            below_link.setdefault(path, label)
-            target = _target(path, text)
-            for step in range(1, MAX_LINK_STEPS + 1):
-                if target is None:
-                    break
-                at_target.setdefault(target, label)
-                # Follow the first symlink prefix, keeping the remaining path.
-                parts = [target, *_parents(target)]
-                prefix = next((p for p in reversed(parts) if p in links), None)
-                if prefix is None:
-                    break
-                if step == MAX_LINK_STEPS:
-                    # Warn on the link itself even if it was not changed.
-                    deep.setdefault(path, label)
-                    break
-                dest = _target(prefix, link_text(links[prefix]))
-                suffix = target[len(prefix):].lstrip("/")
-                target = posixpath.join(dest, suffix) if dest is not None and suffix else dest
+    for path, text in known:
+        label = f"{one_line(path)} -> {one_line(text)}"
+        below_link.setdefault(_link_key(path), label)
+        targets, cut = _resolve(path, text, trie, roots)
+        for target in sorted(targets):
+            at_target.setdefault(_link_key(target), label)
+        if cut:
+            # Warn on the link itself even if it was not changed.
+            deep.setdefault(path, label)
 
     hits = {p: f"{one_line(p)} -> {one_line(t)}" for p, t in changed_links.items()}
     for path in paths - hits.keys():
-        label = at_target.get(path)
+        key = _link_key(path)
+        label = at_target.get(key)
         if label is None:
-            for parent in _parents(path):
+            for parent in _parents(key):
                 label = below_link.get(parent) or at_target.get(parent)
                 if label is not None:
                     break
@@ -452,8 +607,10 @@ def sensitive_paths(repo_path: Path, commits: list[str], allowed: Path, *,
         elif is_sensitive(path):
             hits[path] = one_line(path)
     for path, label in deep.items():
-        hits[path] = f"{hits.get(path, label)} (link chain exceeds {MAX_LINK_STEPS} steps)"
-    return len(paths), sorted(hits.values())
+        hits[path] = f"{hits.get(path, label)} (link chain exceeds {MAX_LINK_STEPS} steps or a size limit)"
+    # First, so that the print limit cannot hide them.
+    notes = [f"link scan incomplete: {one_line(source)} exceeds a limit" for source in missed]
+    return len(paths), notes + sorted(hits.values())
 
 
 def move_refs(repo_path: Path, refs: dict, allowed: Path) -> None:

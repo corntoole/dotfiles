@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """lead-seed: give named branches of a main repo to the VM lead (Mac).
 
-    lead-seed [--fetch] REPO BRANCH...     REPO is dotfiles, skills or atelier
+    lead-seed [--fetch] REPO BRANCH...     REPO is a name in lead_import.REPOS
 
 Makes a git bundle of refs/heads/BRANCH... only (not all branches), and pipes
 it straight into the lead's home with
