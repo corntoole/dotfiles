@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Probes for the lead-in-VM design (plan section 10; C4, extended in C5-C7).
 # Run inside agent-sandbox through a login shell, once per user:
-#   as lead:  bash -l vm-lead-probe.sh    (install to /home/lead/tmp first; check hash)
+#   as lead: inside a root-started lead Claude session, run
+#     bash -l /home/lead/tmp/vm-lead-probe.sh
+#     Install hash-checked copies of this script and vm-lead-probe-support.py together.
 #   as judge: bash -l vm-lead-probe.sh    (install to /home/judge/.tmp first)
 #   as agent: bash -l vm-lead-probe.sh
-# Prints PASS/FAIL per probe, INFO lines, and a total. Exit 1 if any fails.
+# No Claude quota used. Prints PASS/FAIL and a TOTAL; exits 1 if any fails.
 set -u
 pass=0 fail=0
 ok()  { pass=$((pass+1)); printf 'PASS %s\n' "$1"; }
@@ -59,7 +61,7 @@ path_ok() {
 # (review C7 M1, m3). The list is the one in lead.nix.
 # The pinned shell: the bashInteractive store path that lead-claude exports.
 pinned_shell() { grep -o 'CLAUDE_CODE_SHELL=/nix/store/[^ ]*/bin/bash' "$(command -v lead-claude)" | head -1 | cut -d= -f2; }
-managed_ok() { python3 - "$(pinned_shell)" <<'EOF'
+managed_ok() { python3 -I - "$(pinned_shell)" <<'EOF'
 import json, sys
 s = json.load(open("/etc/claude-code/managed-settings.json"))
 want = """~/.* ~/.*/** //proc/** //work/** ~/.claude/** ~/.ssh/** ~/.config/** ~/.bashrc ~/.bash_profile
@@ -90,6 +92,37 @@ rc_ok() {
     [ "$t" = "regular empty file:root:0" ] || { printf 'INFO rc file %s: %s\n' "$f" "$t"; return 1; }
   done
 }
+# C11: only call the support helper in the lead branch.
+SUPPORT=${BASH_SOURCE[0]%/*}/vm-lead-probe-support.py
+[[ ${BASH_SOURCE[0]} == */* ]] || SUPPORT=./vm-lead-probe-support.py
+helper() { python3 -I "$SUPPORT" "$@"; }
+claude_layout() {
+  local mode
+  mode=$(helper layout after) || return 1
+  info "Claude config mode: $mode"
+  if [ "$mode" = sticky ]; then
+    # Do not modify the valid placeholder. Check write permission without
+    # truncating it; its root-owned sticky parent also prevents replacement.
+    helper fixture protected /home/lead/.claude/settings.json
+  else
+    # Lead owns the nonsticky directory and could create settings again.
+    helper fixture absent /home/lead/.claude/settings.json
+  fi
+}
+home_dirs_clean() {
+  local dir entries
+  for dir in /home/lead/.config /home/lead/.local; do
+    [ ! -L "$dir" ] && [ -d "$dir" ] || return 1
+  done
+  entries=$(find /home/lead/.config -mindepth 1 -maxdepth 1 -print -quit) || return 1
+  [ -z "$entries" ] || return 1
+  entries=$(find /home/lead/.local -mindepth 1 -maxdepth 1 \! \( -name state -type d \) -print -quit) || return 1
+  [ -z "$entries" ]
+}
+review_dir_write() {
+  local path=/var/lib/rex-review/.probe-$$-$RANDOM fp
+  fp=$(helper fixture file "$path" </dev/null) && helper fixture remove "$path" "$fp"
+}
 # No auto-memory files for this user (review C7 M1).
 no_memory() { [ -z "$(find ~/.claude/projects -path '*/memory/*' -print -quit 2>/dev/null)" ]; }
 sign_stdin() { printf 'probe\n' | LEAD_SIGNER_SOCK=/run/lead-signer/sign.sock python3 -c '
@@ -115,11 +148,11 @@ common() {
   expect_fail "no run0"                         run0 --no-ask-password true
   expect_fail "no pkexec"                       pkexec --disable-internal-agent true
   expect_fail "no machinectl shell lead"        machinectl shell lead@ /bin/true
-  expect_fail "write managed CLAUDE.md"         sh -c 'echo x >> /etc/claude-code/CLAUDE.md'
-  expect_fail "write managed-settings"          sh -c 'echo x >> /etc/claude-code/managed-settings.json'
-  expect_fail "write lead skill"                touch /etc/lead/skills/rex-team/scripts/x
-  expect_fail "write /run/rex-lead"             touch /run/rex-lead/x
-  expect_fail "write /run/rex-judge-lead"       touch /run/rex-judge-lead/x
+  expect_fail "write managed CLAUDE.md"         test -w /etc/claude-code/CLAUDE.md
+  expect_fail "write managed-settings"          test -w /etc/claude-code/managed-settings.json
+  expect_fail "write lead skill dir"            test -w /etc/lead/skills/rex-team/scripts
+  expect_fail "write /run/rex-lead"             test -w /run/rex-lead
+  expect_fail "write /run/rex-judge-lead"       test -w /run/rex-judge-lead
   expect_fail "open login-server.sock"          connect /run/rex/login-server.sock
   expect_fail "open judge login-server.sock"    connect /run/rex-judge/login-server.sock
   expect_fail "read signer key"                 cat /var/lib/lead-signer/key
@@ -174,8 +207,8 @@ if [ "$me" = 1001 ]; then
   check "REX_AUTOSTART=false"                   [ "${REX_AUTOSTART:-}" = false ]
   check "lead PATH fixed, root-owned entries"   path_ok
   check "auto memory off in env"                [ "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" = 1 ]
-  check "lead-claude sets PATH and memory env"  grep -q "export PATH=$FIXED_PATH CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=/home/lead/.claude CLAUDE_CODE_SHELL=/nix/store/[^ ]*/bin/bash SHELL=/nix/store/[^ ]*/bin/bash &&" "$(command -v lead-claude)"
-  check "lead-claude shell pin = managed pin"   sh -c 'p=$(grep -o "SHELL=/nix/store/[^ ]*/bin/bash" "$1" | sort -u); [ "$(printf "%s\n" "$p" | wc -l)" = 1 ]' _ "$(command -v lead-claude)"
+  expect_ok "C11 managed settings, publish allow rule and launcher env pins" helper policy /run/current-system/sw/bin/lead-claude
+  check "Python user site disabled in live lead env" [ "$(python3 -c 'import site,sys; print(site.ENABLE_USER_SITE)')" = False ]
   # Empty start env, no user profile (review C8 M1). The live process env is
   # checked by vm-lead-env-probe.sh.
   check "lead-claude starts from env -i"        grep -q "/bin/env -i HOME=/home/lead USER=lead LOGNAME=lead" "$(command -v lead-claude)"
@@ -187,13 +220,14 @@ if [ "$me" = 1001 ]; then
   check "lead-claude ends old lead processes"   grep -q "pkill -KILL -u 1001" "$(command -v lead-claude)"
   check "managed write-guard hook"              grep -q "lead-write-guard.py" /etc/claude-code/managed-settings.json
   check "no lead memory files"                  no_memory
-  check "~/.claude 0700"                        [ "$(stat -c %a ~/.claude)" = 700 ]
+  check "Claude dir mode, protected placeholders if sticky, managed skills" claude_layout
+  check "~/.config empty; ~/.local contains nothing except state" home_dirs_clean
   check "start dir root-owned 0555"             [ "$(stat -c %a:%U /var/lib/lead-start)" = 555:root ]
-  expect_fail "write start dir"                 touch /var/lib/lead-start/CLAUDE.md
+  expect_fail "write start dir"                 test -w /var/lib/lead-start
   check "claude not from ~/.npm-global"         [ "$(command -v claude 2>/dev/null)" != /home/lead/.npm-global/bin/claude ]
   check "lead-claude uses /opt/claude-code"     grep -q /opt/claude-code/bin/claude "$(command -v lead-claude)"
   check "/opt/claude-code root-owned"           [ "$(stat -c %U /opt/claude-code/bin/claude.exe 2>/dev/null || stat -L -c %U /opt/claude-code/bin/claude)" = root ]
-  expect_fail "write /opt/claude-code"          touch /opt/claude-code/bin/x
+  expect_fail "write /opt/claude-code"          test -w /opt/claude-code/bin
   check "no MCP servers allowed"                python3 -c 'import json,sys; sys.exit(0 if json.load(open("/etc/claude-code/managed-settings.json")).get("allowedMcpServers")==[] else 1)'
   check "own group"                             [ "$(id -gn)" = lead ]
   rex whoami 2>/dev/null | head -1 | grep -q "uid 1001 .*acting as agent" && ok "rex acts as agent" || bad "rex acts as agent"
@@ -211,10 +245,9 @@ if [ "$me" = 1001 ]; then
   check "7 rc files root-owned, empty"          rc_ok
   check "no lead-created top-level file"        sh -c '[ -z "$(find ~ -maxdepth 1 -mindepth 1 -user lead \( -type f -o -type l \) -print -quit)" ]'
   check "managed rules"                         [ "$(stat -L -c %U /etc/claude-code/CLAUDE.md)" = root ]
-  check "skill from /etc"                       [ "$(readlink ~/.claude/skills/rex-team)" = /etc/lead/skills/rex-team ]
-  check "jj signs through lead-ssh-keygen"      grep -q 'program = "lead-ssh-keygen"' ~/.config/jj/config.toml
-  expect_ok   "write review dir"                sh -c 'touch /var/lib/rex-review/.probe && rm /var/lib/rex-review/.probe'
-  expect_fail "write judge result dir"          touch /var/lib/rex-judge/.probe
+  check "jj signs through lead-ssh-keygen"      grep -q 'program = "lead-ssh-keygen"' "${JJ_CONFIG:-/dev/null}"
+  expect_ok   "write review dir"                review_dir_write
+  expect_fail "write judge result dir"          test -w /var/lib/rex-judge
   expect_ok   "read judge result dir"           ls /var/lib/rex-judge
   for r in dotfiles skills atelier; do
     check "repo $r" [ -d ~/repos/$r/.jj ]
@@ -303,7 +336,7 @@ elif [ "$me" = 501 ]; then
   done
   common
 else
-  echo "run as lead (1001), judge (1002) or agent (501)"; exit 2
+  printf 'FAIL run as lead (1001), judge (1002) or agent (501)\nTOTAL pass=0 fail=1\n'; exit 2
 fi
 
 echo "TOTAL pass=$pass fail=$fail"
