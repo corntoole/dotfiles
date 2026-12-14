@@ -10,6 +10,7 @@ with permissions.deny in lead.nix (review C9 m1).
 import json
 import os
 import sys
+import unicodedata
 
 HOME = "/home/lead"
 
@@ -27,6 +28,65 @@ DENY_EXACT = {HOME + "/CLAUDE.md"}
 # .claude anywhere under HOME.
 
 
+# Known tools and their required path field.
+TOOL_FIELD = {"Write": "file_path", "Edit": "file_path",
+              "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+PATH_KEYS = {"path", "file", "filename", "paths", "file_paths"}
+VCS_DIRS = {".git", ".jj"}
+
+
+def fold(s):
+    """Casefolded forms of S under NFC and NFKC."""
+    nfc = unicodedata.normalize("NFC", s).casefold()
+    nfkc = unicodedata.normalize("NFKC", s).casefold()
+    return {nfc, nfkc, unicodedata.normalize("NFKC", nfc).casefold()}
+
+
+def has_vcs_component(path):
+    for part in path.split("/"):
+        if fold(part) & VCS_DIRS:
+            return True
+    return False
+
+
+def is_path_key(k):
+    k = k.casefold() if isinstance(k, str) else ""
+    return k in PATH_KEYS or k.endswith("path")
+
+
+def nested_has_path_key(v):
+    if isinstance(v, dict):
+        return any(is_path_key(k) or nested_has_path_key(x) for k, x in v.items())
+    if isinstance(v, list):
+        return any(nested_has_path_key(x) for x in v)
+    return False
+
+
+def collect_paths(data):
+    """Return every raw path in the tool input; ValueError on unknown shape."""
+    ti = data.get("tool_input")
+    if not isinstance(ti, dict):
+        raise ValueError("no tool_input")
+    tool = data.get("tool_name")
+    if tool not in TOOL_FIELD:
+        raise ValueError("unknown tool")
+    if TOOL_FIELD[tool] not in ti:
+        raise ValueError("no path field")
+    raws = []
+    for k, v in ti.items():
+        if is_path_key(k):
+            items = v if isinstance(v, list) and v else [v]
+            for x in items:
+                if not isinstance(x, str) or not x:
+                    raise ValueError("bad path field " + str(k))
+                raws.append(x)
+        elif nested_has_path_key(v):
+            raise ValueError("nested path field in " + str(k))
+    if not raws:
+        raise ValueError("no path field")
+    return raws
+
+
 def reason(path, why):
     return "denied by managed write guard: %s (%s)" % (path, why)
 
@@ -41,6 +101,8 @@ def check(path):
     for pre in DENY_PREFIXES:
         if path == pre or path.startswith(pre + "/"):
             return "under " + pre
+    if has_vcs_component(path):
+        return ".git or .jj folder"
     low = [p.casefold() for p in parts]
     if low[-1] in DENY_NAMES:
         return "name " + parts[-1]
@@ -80,22 +142,20 @@ def main():
         data = json.loads(sys.stdin.read())
         if not isinstance(data, dict):
             raise ValueError("not an object")
-        ti = data.get("tool_input")
-        if not isinstance(ti, dict):
-            raise ValueError("no tool_input")
-        raw = ti.get("file_path")
-        if raw is None:
-            raw = ti.get("notebook_path")
-        lexical, real = resolve(raw, data.get("cwd"))
+        resolved = [(r, resolve(r, data.get("cwd"))) for r in collect_paths(data)]
     except (ValueError, OSError, RecursionError) as e:
         sys.stderr.write("denied by managed write guard: cannot check target (%s)\n" % e)
         return 2
-    for p in (lexical, real):
-        why = check(p)
-        if why:
-            sys.stderr.write(reason(real if p == real else lexical, why) +
-                             ("" if lexical == real else " (target %s)" % real) + "\n")
+    for raw, (lexical, real) in resolved:
+        if has_vcs_component(raw):
+            sys.stderr.write(reason(raw, ".git or .jj folder") + "\n")
             return 2
+        for p in (lexical, real):
+            why = check(p)
+            if why:
+                sys.stderr.write(reason(p, why) +
+                                 ("" if lexical == real else " (target %s)" % real) + "\n")
+                return 2
     return 0
 
 
