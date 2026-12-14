@@ -871,3 +871,29 @@ Proposed C10 (to agree with the user):
    under a denied path (also closes the symlink question of 10.20).
 5. m3, m4: `setpriv` flags; end old lead processes before a new start.
 6. m6-m8: probe fixes.
+
+### 10.23 C10 brief for the VM lead (user decisions, 2026-12-14)
+
+The user approved C10 (10.22) as a rex-team run with the **VM lead** as
+lead: Pi workers as `agent`, judges as `judge`. For M1 the user chose
+**research first**: no M1 code until the user picks a fix.
+
+Bases: dotfiles `feat-sandboxing` 12591c19 (`mac/feat-sandboxing` in
+`~/repos/dotfiles` after `lead-seed --fetch`), skills `feat-sandboxing`
+c8ed8e68. Read first: 10.22 and `reviews/c9-opus-medium-adversary.md`.
+
+| Slice | Role and tier | Repo, files | Scope | Stop and check |
+|---|---|---|---|---|
+| F1 | finder, read-only | none | M1 research. Claude Code 2.1.345 shell snapshot: which files it sources (`~/.bashrc`, login files, `SHELL`), when, where it writes the snapshot, and every setting or env var that turns it off, moves it or changes the shell (look in `/opt/claude-code` text, `--help`, the docs if egress allows). Evidence for each claim. | Lead reads the result, then asks the user to pick the M1 fix (with one recommendation). No M1 code before that. |
+| S1 | builder, standard | skills `rex-team/scripts/vm_workspace.py`, tests | M2 and m2: every symlink and gitlink is sensitive, shown with its target; each path component is matched alone too; the new names of 10.22 m2. Tests for `.claude` and `.Claude` links. | Lead reads the diff, runs the rex-team tests as agent. |
+| S2 | builder, standard | dotfiles `lead-transfer/lead_import.py`, `test_lead_transfer.py` | The same as S1 for lead-import (the commits' tree modes 120000 and 160000), and one list: a test that the `SENSITIVE` of `lead_import.py` equals the vendored `lead-skills/rex-team/scripts/vm_workspace.py` list. | Lead runs the transfer tests as agent. |
+| S3 | builder, low-cost | dotfiles `docs/agent-sandbox/probes/` | B1: `vm-lead-env-probe.sh` makes the hostile files as lead (`setpriv --reuid=1001 ...`, no follow of links, refuse when a path exists as any type); root only reads `/proc`. New root check: no file owned by lead, agent or judge in `/etc`, `/root`, `/opt`, and no `/etc/profile.local`, `/etc/bashrc.local`. m6 (uid 1001 and the claude exe for the pid), m7 (strip control characters from Claude output), m8 (the lead-refusal check only for lead). | Lead reads the diff. Only the Mac lead runs the root probe, after review. |
+| S4 | builder, standard | dotfiles `lead.nix` | m3: `setpriv` with `--groups=1001` (not `--init-groups`), `--inh-caps=-all`, `--bounding-set=-all`, and `--no-new-privs` if nothing that the lead needs uses a setuid or cap wrapper (check). m4: end the old lead processes before a new start (decide `pkill -u lead` against a per-session scope; say what it stops). m1: a managed PreToolUse hook (root-owned, in the store; `allowManagedHooksOnly` stays) that denies Edit, Write and NotebookEdit when the realpath of the target is under a denied path; probe targets for it. | Lead reads the diff; `nix eval` of the host. The Mac lead builds and switches the VM after import. |
+
+Rules for the run: one writer per workspace; worker output is untrusted;
+no new egress hosts; commits leave the VM only with `lead-export`. When S1
+is accepted, vendor it into dotfiles `lead-skills/` and update SOURCE. Write
+plan 10.24 (C10 fixes, evidence, open items) in dotfiles. Then the user
+picks the M1 fix; after that, an Opus adversary review at medium effort as
+`judge`. The Mac lead does the VM build, the switch and the root probes
+after `lead-import`.
