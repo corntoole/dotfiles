@@ -25,6 +25,17 @@ settings and CLAUDE.md style entries. With --sticky ~/.claude becomes
 root:<lead gid> 01770 with root-owned placeholders that lead cannot rename or
 delete; without it the folder is lead:lead 0700. Any failure exits non-zero.
 
+--lead-dirs (with --home; review C10 M1; plan 10.26): third step, run by
+lead-claude together with --claude-dir in ONE run (one quarantine time
+folder, <quarantine>/<time>/home/...). Folders that lead keeps must not load
+lead code into later approved commands: every entry of ~/.config moves (jj
+reads the root-owned JJ_CONFIG instead; nothing else in this repo needs
+~/.config), ~/.local keeps only `state`, and ~/repos/<r>/.jj/repo/config.toml
+moves (a jj repo config can set a pager, diff tool, fix.tools and the
+signing program, and beats JJ_CONFIG). Links on the way are never followed.
+.git/config of colocated repos is NOT touched (git needs it) and stays
+lead-writable: open item. A missing folder is skipped.
+
 --no-root: skip chown and setpriv (tests run as a normal user).
 --migrate PATH (internal): the lead-side migration, run under setpriv.
 """
@@ -307,6 +318,91 @@ def clean_projects(cfd, q):
         os.close(pfd)
 
 
+_Q = None
+
+
+def get_q(a, dev):
+    """The one quarantine of this run, opened on first use. Every folder we
+    move out of must be on its filesystem (rename)."""
+    global _Q
+    if _Q is None:
+        _Q = Quarantine(a.quarantine, dev, a.no_root)
+        _Q.open_root()
+    elif _Q.home_dev != dev:
+        raise SystemExit("a folder is on another filesystem than the first one")
+    return _Q
+
+
+def open_sub(name, fd):
+    """Open folder NAME below fd without following; None when missing or not
+    a folder (a link is never followed)."""
+    st = lstat(name, fd)
+    if st is None or not stat.S_ISDIR(st.st_mode):
+        return None
+    return os.open(name, DIR_FLAGS, dir_fd=fd)
+
+
+def lead_dirs(a):
+    home = a.home.rstrip("/")
+    parent, hname = os.path.split(home)
+    pfd = os.open(parent, DIR_FLAGS)
+    try:
+        hfd = os.open(hname, DIR_FLAGS, dir_fd=pfd)
+    finally:
+        os.close(pfd)
+    try:
+        hdev = os.fstat(hfd).st_dev
+        q = get_q(a, hdev)
+        for name, keep in ((".config", ()), (".local", ("state",))):
+            st = lstat(name, hfd)
+            if st is None:
+                continue
+            if not stat.S_ISDIR(st.st_mode):
+                q.move_to(name, hfd, ("home",))
+                make_keep(name, hfd, a.lead_uid, a.lead_gid, a.no_root)
+                continue
+            fd = os.open(name, DIR_FLAGS, dir_fd=hfd)
+            try:
+                if os.fstat(fd).st_dev != hdev:
+                    raise SystemExit("~/%s is on another filesystem" % name)
+                for n in sorted(os.listdir(fd)):
+                    es = lstat(n, fd)
+                    if es is None:
+                        continue
+                    if n in keep and stat.S_ISDIR(es.st_mode):
+                        continue
+                    q.move_to(n, fd, ("home", name))
+            finally:
+                os.close(fd)
+        rfd = open_sub("repos", hfd)
+        if rfd is None:
+            return
+        try:
+            for r in sorted(os.listdir(rfd)):
+                fds = []
+                try:
+                    cur = rfd
+                    for part in (r, ".jj", "repo"):
+                        nfd = open_sub(part, cur)
+                        if nfd is None:
+                            break
+                        fds.append(nfd)
+                        cur = nfd
+                    else:
+                        if os.fstat(cur).st_dev != hdev:
+                            raise SystemExit("~/repos/%s is on another filesystem" % r)
+                        if lstat("config.toml", cur) is not None:
+                            q.move_to("config.toml", cur,
+                                      ("home", "repos", r, ".jj", "repo"))
+                finally:
+                    for f in fds:
+                        os.close(f)
+        finally:
+            os.close(rfd)
+    finally:
+        os.close(hfd)
+
+
 def claude_dir(a):
     path = a.claude_dir.rstrip("/")
     parent, name = os.path.split(path)
@@ -325,8 +421,7 @@ def claude_dir(a):
             raise SystemExit("%s is not a folder" % path)
         if cst.st_dev != pst.st_dev:
             raise SystemExit("%s is on another filesystem than its parent" % path)
-        q = Quarantine(a.quarantine, cst.st_dev, a.no_root)
-        q.open_root()
+        q = get_q(a, cst.st_dev)
 
         for name in sorted(os.listdir(cfd)):
             st = lstat(name, cfd)
@@ -371,6 +466,7 @@ def main():
     ap.add_argument("--lead-uid", type=int, default=1001)
     ap.add_argument("--lead-gid", type=int, default=1001)
     ap.add_argument("--claude-dir", metavar="PATH")
+    ap.add_argument("--lead-dirs", action="store_true")
     ap.add_argument("--sticky", action="store_true")
     ap.add_argument("--no-root", action="store_true")
     ap.add_argument("--setpriv", default="setpriv")
@@ -382,9 +478,13 @@ def main():
         migrate(a.migrate)
         return 0
 
-    if a.claude_dir:
+    if a.claude_dir or a.lead_dirs:
         try:
-            return claude_dir(a)
+            if a.lead_dirs:
+                lead_dirs(a)
+            if a.claude_dir:
+                claude_dir(a)
+            return 0
         except SystemExit:
             raise
         except Exception as e:  # fail closed: lead-claude must not start

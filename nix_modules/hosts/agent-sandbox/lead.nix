@@ -79,11 +79,39 @@ let
   # the same text.
   bashShell = "${pkgs.bashInteractive}/bin/bash";
   noUserSite = "1";
+  # Root-owned jj and git config (review C10 M1): jj reads JJ_CONFIG instead
+  # of ~/.config/jj (a lead-writable file could set the signing program,
+  # fix.tools, a pager or a diff tool), git reads an empty global file. The
+  # content is today's ~/.config/jj/config.toml of the lead
+  # (lead-signing-setup in lead-transfer.nix). `lead-ssh-keygen` is a package
+  # of lead-transfer.nix (not in scope here), so it is found by name on the
+  # fixed PATH (/run/current-system/sw/bin). lead_export.py and lead_clone.py
+  # need no user git config: jj commits take name and email from this jj
+  # config, `git init`/`fetch`/`bundle create`/`rev-parse` need no identity.
+  # lead_clone.py drops every GIT_* variable (also GIT_CONFIG_GLOBAL), so its
+  # git then reads ~/.gitconfig (cannot exist: root-owned home, quarantined
+  # at activation) and ~/.config/git/config (quarantined at each start).
+  leadJjConfig = pkgs.writeText "lead-jj-config.toml" ''
+    [user]
+    name = "lead"
+    email = "lead@agent-sandbox"
+
+    [signing]
+    behavior = "own"
+    backend = "ssh"
+    key = "/var/lib/lead-signer/key.pub"
+
+    [signing.backends.ssh]
+    program = "lead-ssh-keygen"
+    allowed-signers = "/var/lib/lead-signer/allowed_signers"
+  '';
+  leadGitConfig = pkgs.writeText "lead-gitconfig" "";
+
   # claudeEnv is for the lead's Claude only. HOME, TMPDIR and
   # CLAUDE_CODE_TMPDIR are here and NOT in the managed env: managed settings
   # apply to every Claude in the VM (lead and judge) and these differ per
   # role (judge: /home/judge, /home/judge/.tmp).
-  claudeEnv = "export PATH=${fixedPath} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=/home/lead/.claude CLAUDE_CODE_SHELL=${bashShell} SHELL=${bashShell} PYTHONNOUSERSITE=${noUserSite} HOME=/home/lead TMPDIR=${leadTmp} CLAUDE_CODE_TMPDIR=${leadClaudeTmp}";
+  claudeEnv = "export PATH=${fixedPath} CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=/home/lead/.claude CLAUDE_CODE_SHELL=${bashShell} SHELL=${bashShell} PYTHONNOUSERSITE=${noUserSite} JJ_CONFIG=${leadJjConfig} GIT_CONFIG_GLOBAL=${leadGitConfig} HOME=/home/lead TMPDIR=${leadTmp} CLAUDE_CODE_TMPDIR=${leadClaudeTmp}";
 
   # Review C10 B1 (plan 10.26): ~/.claude is lead-writable, and one approved
   # Bash call could plant settings.json, CLAUDE.md, a skill and more that
@@ -145,9 +173,13 @@ let
     "--setpriv ${pkgs.util-linux}/bin/setpriv --env ${pkgs.coreutils}/bin/env"
   ];
 
-  # Root-owned ~/.claude at each lead-claude start (review C10 B1).
+  # Root cleanup at each lead-claude start, one run (one quarantine folder):
+  # ~/.claude (review C10 B1), and ~/.config, ~/.local, ~/repos/*/.jj/repo/
+  # config.toml (review C10 M1, --lead-dirs). Open item: .git/config of
+  # colocated repos stays lead-writable (git needs it).
   leadClaudeDirSetup = lib.concatStringsSep " " [
     "${pkgs.python3}/bin/python3 -I ${./lead-home-setup.py}"
+    "--home /home/lead --lead-dirs"
     "--claude-dir /home/lead/.claude --quarantine /var/lib/lead-quarantine"
     "--lead-uid ${toString leadUid} --lead-gid ${toString leadUid}"
     (lib.optionalString claudeDirSticky "--sticky")
@@ -207,7 +239,8 @@ let
             echo "lead-claude: lead processes still running, not starting" >&2
             exit 1
           fi
-          # Clean ~/.claude as root (review C10 B1): only what Claude writes
+          # Clean ~/.claude, ~/.config, ~/.local and the jj repo configs as
+          # root (review C10 B1, M1): only what Claude writes
           # itself stays, the rest goes to the quarantine, skills is made
           # fresh, projects/*/memory and settings go. Fail closed: Claude
           # does not start when this fails.
@@ -421,6 +454,8 @@ in
     # claudeEnv).
     env.PATH = fixedPath;
     env.PYTHONNOUSERSITE = noUserSite;
+    env.JJ_CONFIG = "${leadJjConfig}";
+    env.GIT_CONFIG_GLOBAL = "${leadGitConfig}";
     env.BASH_ENV = "";
     env.ENV = "";
     env.LD_PRELOAD = "";
