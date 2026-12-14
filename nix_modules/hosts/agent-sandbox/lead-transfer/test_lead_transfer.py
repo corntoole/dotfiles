@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -334,6 +337,60 @@ class LeadTransferTest(unittest.TestCase):
             self.assertTrue(lead_import.is_sensitive(rel), rel)
         for rel in ("docs/readme.md", "envrc.md", "a/claude.mdx", "binary/x", "zed/x.txt"):
             self.assertFalse(lead_import.is_sensitive(rel), rel)
+
+    def _commit_all(self, add=True):
+        if add:
+            sh("git", "add", "-A", cwd=self.f.lead)
+        sh("git", "commit", "-q", "-m", "x", cwd=self.f.lead)
+        self.f.export()
+        rec = self.f.do_import("dotfiles-1")
+        self.assertEqual(rec["result"], "accepted", rec)
+        return rec["sensitive"]
+
+    def test_symlink_named_claude(self):
+        os.symlink("../elsewhere", self.f.lead / ".claude")
+        self.assertEqual(self._commit_all(), [".claude -> ../elsewhere"])
+
+    def test_symlink_neutral_name(self):
+        os.symlink(".claude", self.f.lead / "docs")
+        self.assertEqual(self._commit_all(), ["docs -> .claude"])
+
+    def test_symlink_target_control_chars_one_line(self):
+        os.symlink("a\x1b]52;c;x\x07\nb\rc\td", self.f.lead / "lnk")
+        hits = self._commit_all()
+        self.assertEqual(len(hits), 1)
+        self.assertFalse(any(c in hits[0] for c in "\x1b\x07\n\r\t"), hits)
+        self.assertEqual(hits[0], "lnk -> a\\x1b]52;c;x\\x07\\nb\\x0dc\\td")
+        # The printed line is also free of raw control characters.
+        line = f"  SENSITIVE {lead_import.clean(hits[0])}"
+        self.assertEqual(len(line.splitlines()), 1)
+
+    def test_gitlink(self):
+        sub = self.f.root / "sub"
+        sub.mkdir()
+        sh("git", "init", "-q", "-b", "main", cwd=sub)
+        sh("git", "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q",
+           "--allow-empty", "-m", "s", cwd=sub)
+        sha = sh("git", "rev-parse", "HEAD", cwd=sub).strip()
+        sh("git", "update-index", "--add", "--cacheinfo", f"160000,{sha},vendor/thing", cwd=self.f.lead)
+        self.assertEqual(self._commit_all(add=False), ["vendor/thing -> gitlink"])
+
+    def test_bare_component_matches(self):
+        for rel in (".Claude", "a/.Claude", "a/.claudex"):
+            self.assertEqual(lead_import.is_sensitive(rel), not rel.endswith("x"), rel)
+        os.makedirs(self.f.lead / "a")
+        (self.f.lead / "a/.Claude").write_text("x\n")
+        self.assertEqual(self._commit_all(), ["a/.Claude"])
+
+    def test_sensitive_equals_vendored(self):
+        vm = (Path(__file__).resolve().parents[1]
+              / "lead-skills/rex-team/scripts/vm_workspace.py")
+        spec = importlib.util.spec_from_file_location("vm_workspace_vendored", vm)
+        mod = importlib.util.module_from_spec(spec)
+        # The vendored file imports "sandbox"; a stub keeps sys.path unchanged.
+        with unittest.mock.patch.dict(sys.modules, {"sandbox": types.ModuleType("sandbox")}):
+            spec.loader.exec_module(mod)
+        self.assertEqual(set(lead_import.SENSITIVE), set(mod.SENSITIVE))
 
     def test_pinned_key_mismatch_refused(self):
         self.f.commit("one\n")

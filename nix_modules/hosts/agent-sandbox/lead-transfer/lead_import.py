@@ -77,7 +77,10 @@ LOGGER = "/usr/bin/logger"
 # match is on the case-folded, Unicode-normalized path, because APFS ignores
 # case and normalization: .Claude/ and CLAUDE.MD load on the Mac as .claude/
 # and CLAUDE.md (review C8 M3). Keep in step with vm_workspace.py SENSITIVE
-# (skills rex-team).
+# (skills rex-team); a test checks the two sets are equal.
+# Every symlink (mode 120000) and gitlink (160000) in the touched paths is also
+# listed, whatever its name, as "PATH -> TARGET" (blob text, or "gitlink"),
+# because a link can make a neutral folder act as .claude (review C9 M2).
 SENSITIVE = (
     # Agent instructions, settings, skills, MCP.
     ".claude/*", ".mcp.json", "claude.md", "claude.local.md", "agents.md", "skill.md",
@@ -93,8 +96,11 @@ SENSITIVE = (
     ".gitattributes", ".gitmodules", "hooks/*", ".husky/*", ".github/*",
     ".pre-commit-config.yaml",
     # Build and package files that run code.
-    "*.nix", "flake.lock", "bin/*", "*.sh", "dot_config/*", "nix_modules/*", "makefile",
-    "justfile", "package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", ".cargo/*",
+    "*.nix", "flake.lock", "bin/*", "*.sh", "dot_config/*", "makefile", "justfile",
+    "package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", ".cargo/*",
+    "nix_modules/*", "*.code-workspace", "conftest.py", "pyproject.toml", "setup.py",
+    "build.rs", "cargo.toml", "bunfig.toml", ".yarn/*", ".pnpmfile.cjs", "lefthook.yml",
+    ".config/mise.toml", "eslint.config.*",
 )
 _SENSITIVE_PATTERNS = tuple(sorted({q for p in SENSITIVE for q in (p, "*/" + p)}))
 
@@ -108,8 +114,12 @@ def _path_forms(path: str) -> set[str]:
 
 
 def is_sensitive(path: str) -> bool:
+    # "path/_" lets "dir/*" match a path that ends at the component "dir".
     return any(fnmatch.fnmatchcase(form, pat)
-               for form in _path_forms(path) for pat in _SENSITIVE_PATTERNS)
+               for probe in (path, path + "/_")
+               for form in _path_forms(probe) for pat in _SENSITIVE_PATTERNS)
+
+
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
@@ -117,6 +127,11 @@ def clean(text: str) -> str:
     """Text from the VM, made safe for the Mac terminal: no ESC, no OSC 52 or
     OSC 8, no C1 controls (review C5 m2). Newlines and tabs stay."""
     return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
+
+
+def one_line(text: str) -> str:
+    """clean() plus newline, carriage return and tab escaped: one output line."""
+    return clean(text).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
 
 
 class Refused(Exception):
@@ -130,14 +145,15 @@ def git_env() -> dict:
     return env
 
 
-def git(repo: Path, *args: str, allowed: Path, check: bool = True) -> subprocess.CompletedProcess:
+def git(repo: Path, *args: str, allowed: Path, check: bool = True,
+        text: bool = True) -> subprocess.CompletedProcess:
     argv = ["git", "-C", str(repo),
             "-c", "core.hooksPath=/dev/null",
             "-c", "transfer.fsckObjects=true",
             "-c", "fetch.fsckObjects=true",
             "-c", f"gpg.ssh.allowedSignersFile={allowed}",
             *args]
-    return subprocess.run(argv, capture_output=True, text=True, env=git_env(), check=check)
+    return subprocess.run(argv, capture_output=True, text=text, env=git_env(), check=check)
 
 
 def open_dir_nofollow(root: Path, rel: str) -> int:
@@ -301,11 +317,31 @@ def sensitive_paths(repo_path: Path, commits: list[str], allowed: Path) -> tuple
     if not commits:
         return 0, []
     # -z and quotePath=false: real names, not C-quoted ones (review C5 m1).
-    out = git(repo_path, "-c", "core.quotePath=false", "show", "-z", "--no-renames",
-              "--name-only", "--format=", "-m", *commits, allowed=allowed).stdout
-    paths = sorted({p.strip("\n") for p in out.split("\0") if p.strip("\n")})
-    hits = [p for p in paths if is_sensitive(p)]
-    return len(paths), hits
+    # --raw gives the modes: 120000 is a symlink, 160000 a gitlink.
+    out = git(repo_path, "-c", "core.quotePath=false", "show", "-z", "--no-renames", "--raw",
+              "--no-abbrev", "--format=", "-m", *commits, allowed=allowed).stdout
+    toks = [t for t in out.split("\0") if t.strip("\n")]
+    paths: set[str] = set()
+    links: dict[str, str] = {}
+    i = 0
+    while i < len(toks):
+        if toks[i].startswith(":") and i + 1 < len(toks):
+            meta, path = toks[i].lstrip(":").split(), toks[i + 1].strip("\n")
+            i += 2
+            paths.add(path)
+            if len(meta) >= 4 and meta[1] == "160000":
+                links[path] = "gitlink"
+            elif len(meta) >= 4 and meta[1] == "120000":
+                got = git(repo_path, "cat-file", "blob", meta[3], allowed=allowed,
+                          check=False, text=False)
+                links[path] = (got.stdout[:4096].decode("utf-8", errors="replace")
+                               if got.returncode == 0 else "?")
+        else:
+            paths.add(toks[i].strip("\n"))
+            i += 1
+    hits = {p for p in paths if p not in links and is_sensitive(p)}
+    hits |= {f"{one_line(p)} -> {one_line(t)}" for p, t in links.items()}
+    return len(paths), sorted(hits)
 
 
 def move_refs(repo_path: Path, refs: dict, allowed: Path) -> None:
