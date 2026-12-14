@@ -37,6 +37,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -45,6 +46,7 @@ import sys
 import tempfile
 import threading
 import unicodedata
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 HOME = Path.home()
@@ -72,6 +74,11 @@ SSH_KEYGEN = "/usr/bin/ssh-keygen"
 # update this pin from a reviewed commit.
 PINNED_KEY = "SHA256:FCkTj0fnE/3lxLcJShK/ZDJaF7lYRRGTPvPP7Hlft6Y"
 LOGGER = "/usr/bin/logger"
+MAX_TREE_ENTRIES = 20_000
+MAX_TIP_LINKS = 1_000
+MAX_LINK_BYTES = 4_096
+MAX_LINK_STEPS = 8
+
 # Paths that a Mac process runs or trusts. A match is a warning, not a refusal.
 # Each pattern matches at the top and below any folder ("*/" is added). The
 # match is on the case-folded, Unicode-normalized path, because APFS ignores
@@ -81,6 +88,8 @@ LOGGER = "/usr/bin/logger"
 # Every symlink (mode 120000) and gitlink (160000) in the touched paths is also
 # listed, whatever its name, as "PATH -> TARGET" (blob text, or "gitlink"),
 # because a link can make a neutral folder act as .claude (review C9 M2).
+# Changes under links or their targets in incoming tips are also flagged,
+# including when the links themselves are unchanged (review C10 M2).
 SENSITIVE = (
     # Agent instructions, settings, skills, MCP.
     ".claude/*", ".mcp.json", "claude.md", "claude.local.md", "agents.md", "skill.md",
@@ -101,6 +110,8 @@ SENSITIVE = (
     "nix_modules/*", "*.code-workspace", "conftest.py", "pyproject.toml", "setup.py",
     "build.rs", "cargo.toml", "bunfig.toml", ".yarn/*", ".pnpmfile.cjs", "lefthook.yml",
     ".config/mise.toml", "eslint.config.*",
+    "tox.ini", "noxfile.py", "setup.cfg", "vite.config.*", "vitest.config.*", "jest.config.*",
+    "webpack.config.*", "playwright.config.*", "rakefile", "gemfile", ".python-version", ".nvmrc",
 )
 _SENSITIVE_PATTERNS = tuple(sorted({q for p in SENSITIVE for q in (p, "*/" + p)}))
 
@@ -131,7 +142,10 @@ def clean(text: str) -> str:
 
 def one_line(text: str) -> str:
     """clean() plus newline, carriage return and tab escaped: one output line."""
-    return clean(text).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    # Keep undecodable Git names distinct internally, but printable here.
+    text = text.encode("utf-8", errors="backslashreplace").decode("utf-8")
+    return (clean(text).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+            .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
 
 
 class Refused(Exception):
@@ -146,14 +160,38 @@ def git_env() -> dict:
 
 
 def git(repo: Path, *args: str, allowed: Path, check: bool = True,
-        text: bool = True) -> subprocess.CompletedProcess:
+        text: bool = True, nul_limit: int | None = None) -> subprocess.CompletedProcess:
     argv = ["git", "-C", str(repo),
             "-c", "core.hooksPath=/dev/null",
             "-c", "transfer.fsckObjects=true",
             "-c", "fetch.fsckObjects=true",
             "-c", f"gpg.ssh.allowedSignersFile={allowed}",
             *args]
-    return subprocess.run(argv, capture_output=True, text=text, env=git_env(), check=check)
+    if nul_limit is None:
+        return subprocess.run(argv, capture_output=True, text=text, env=git_env(), check=check)
+    if text:
+        raise ValueError("bounded NUL-delimited Git listings must be binary")
+    # Bound NUL-delimited listings while Git is still writing them, rather
+    # than capturing an arbitrarily large tree before counting its entries.
+    with tempfile.TemporaryFile() as err, subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=err, env=git_env()) as p:
+        out = bytearray()
+        count = 0
+        try:
+            while chunk := p.stdout.read1(65536):
+                count += chunk.count(b"\0")
+                if count > nul_limit:
+                    raise Refused(f"git {args[0]} exceeds the limit of {nul_limit} tree entries per tip")
+                out.extend(chunk)
+        except BaseException:
+            p.kill()
+            raise
+        status = p.wait()
+        err.seek(0)
+        result = subprocess.CompletedProcess(argv, status, bytes(out), err.read())
+        if check:
+            result.check_returncode()
+        return result
 
 
 def open_dir_nofollow(root: Path, rel: str) -> int:
@@ -313,35 +351,109 @@ def check_manifest(m: object, name: str, repo_name: str, seq: int) -> dict:
     return refs
 
 
-def sensitive_paths(repo_path: Path, commits: list[str], allowed: Path) -> tuple[int, list[str]]:
-    if not commits:
-        return 0, []
-    # -z and quotePath=false: real names, not C-quoted ones (review C5 m1).
-    # --raw gives the modes: 120000 is a symlink, 160000 a gitlink.
-    out = git(repo_path, "-c", "core.quotePath=false", "show", "-z", "--no-renames", "--raw",
-              "--no-abbrev", "--format=", "-m", *commits, allowed=allowed).stdout
-    toks = [t for t in out.split("\0") if t.strip("\n")]
+def _target(path: str, text: str) -> str | None:
+    """Resolve a link lexically: empty string for repo root, None for no target."""
+    if not text or "\0" in text or posixpath.isabs(text):
+        return None
+    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
+    if target == ".." or target.startswith("../"):
+        return None
+    return "" if target == "." else target
+
+
+def _parents(path: str) -> Iterator[str]:
+    while path:
+        path = path.rpartition("/")[0]
+        yield path
+
+
+def _tip_links(repo_path: Path, tips: Iterable[str], allowed: Path) -> Iterator[dict[str, str]]:
+    count = 0
+    for tip in sorted(set(tips)):
+        out = git(repo_path, "ls-tree", "-r", "-z", "--full-tree", tip, allowed=allowed,
+                  text=False, nul_limit=MAX_TREE_ENTRIES).stdout
+        links = {}
+        for entry in out.split(b"\0")[:-1]:
+            meta, path = entry.split(b"\t", 1)
+            mode, _, oid = meta.split()
+            if mode == b"120000":
+                count += 1
+                if count > MAX_TIP_LINKS:
+                    raise Refused(f"incoming tip trees exceed the limit of {MAX_TIP_LINKS} symlinks")
+                links[os.fsdecode(path)] = oid.decode("ascii")
+        yield links
+
+
+def sensitive_paths(repo_path: Path, commits: list[str], allowed: Path, *,
+                    tips: Iterable[str]) -> tuple[int, list[str]]:
+    blobs: dict[str, str] = {}
+
+    def link_text(oid: str) -> str:
+        if oid not in blobs:
+            size = git(repo_path, "cat-file", "-s", oid, allowed=allowed).stdout
+            if int(size) > MAX_LINK_BYTES:
+                raise Refused(f"symlink blob {oid} exceeds the limit of {MAX_LINK_BYTES} bytes")
+            blob = git(repo_path, "cat-file", "blob", oid, allowed=allowed, text=False).stdout
+            blobs[oid] = os.fsdecode(blob)
+        return blobs[oid]
+
     paths: set[str] = set()
-    links: dict[str, str] = {}
-    i = 0
-    while i < len(toks):
-        if toks[i].startswith(":") and i + 1 < len(toks):
-            meta, path = toks[i].lstrip(":").split(), toks[i + 1].strip("\n")
-            i += 2
+    changed_links: dict[str, str] = {}
+    if commits:
+        # -z preserves literal names; --raw gives the new mode and blob id.
+        out = git(repo_path, "show", "-z", "--no-renames", "--raw", "--no-abbrev",
+                  "--format=", "-m", *commits, allowed=allowed, text=False).stdout
+        tokens = iter(out.split(b"\0"))
+        for meta, raw_path in zip(tokens, tokens):
+            _, mode, _, oid, _ = meta.split()
+            path = os.fsdecode(raw_path)
             paths.add(path)
-            if len(meta) >= 4 and meta[1] == "160000":
-                links[path] = "gitlink"
-            elif len(meta) >= 4 and meta[1] == "120000":
-                got = git(repo_path, "cat-file", "blob", meta[3], allowed=allowed,
-                          check=False, text=False)
-                links[path] = (got.stdout[:4096].decode("utf-8", errors="replace")
-                               if got.returncode == 0 else "?")
-        else:
-            paths.add(toks[i].strip("\n"))
-            i += 1
-    hits = {p for p in paths if p not in links and is_sensitive(p)}
-    hits |= {f"{one_line(p)} -> {one_line(t)}" for p, t in links.items()}
-    return len(paths), sorted(hits)
+            if mode == b"160000":
+                changed_links[path] = "gitlink"
+            elif mode == b"120000":
+                changed_links[path] = link_text(oid.decode("ascii"))
+
+    below_link: dict[str, str] = {}
+    at_target: dict[str, str] = {}
+    deep: dict[str, str] = {}
+    for links in _tip_links(repo_path, tips, allowed):
+        for path, oid in links.items():
+            text = link_text(oid)
+            label = f"{one_line(path)} -> {one_line(text)}"
+            below_link.setdefault(path, label)
+            target = _target(path, text)
+            for step in range(1, MAX_LINK_STEPS + 1):
+                if target is None:
+                    break
+                at_target.setdefault(target, label)
+                # Follow the first symlink prefix, keeping the remaining path.
+                parts = [target, *_parents(target)]
+                prefix = next((p for p in reversed(parts) if p in links), None)
+                if prefix is None:
+                    break
+                if step == MAX_LINK_STEPS:
+                    # Warn on the link itself even if it was not changed.
+                    deep.setdefault(path, label)
+                    break
+                dest = _target(prefix, link_text(links[prefix]))
+                suffix = target[len(prefix):].lstrip("/")
+                target = posixpath.join(dest, suffix) if dest is not None and suffix else dest
+
+    hits = {p: f"{one_line(p)} -> {one_line(t)}" for p, t in changed_links.items()}
+    for path in paths - hits.keys():
+        label = at_target.get(path)
+        if label is None:
+            for parent in _parents(path):
+                label = below_link.get(parent) or at_target.get(parent)
+                if label is not None:
+                    break
+        if label is not None:
+            hits[path] = f"{one_line(path)} (below link {label})"
+        elif is_sensitive(path):
+            hits[path] = one_line(path)
+    for path, label in deep.items():
+        hits[path] = f"{hits.get(path, label)} (link chain exceeds {MAX_LINK_STEPS} steps)"
+    return len(paths), sorted(hits.values())
 
 
 def move_refs(repo_path: Path, refs: dict, allowed: Path) -> None:
@@ -429,7 +541,8 @@ def import_bundle(name: str, *, repos: dict, source, allowed: Path,
                     bad.append(f"{c[:12]}={st or '?'}")
             if bad:
                 raise Refused("commits without a good lead signature: " + ", ".join(bad[:10]))
-            record["paths"], record["sensitive"] = sensitive_paths(repo_path, new, allowed)
+            record["paths"], record["sensitive"] = sensitive_paths(
+                repo_path, new, allowed, tips=refs.values())
 
             if dry_run:
                 record["result"] = "dry-run ok"

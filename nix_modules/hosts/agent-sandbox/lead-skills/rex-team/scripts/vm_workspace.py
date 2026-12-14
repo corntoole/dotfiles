@@ -80,6 +80,8 @@ SENSITIVE = (
     "nix_modules/*", "*.code-workspace", "conftest.py", "pyproject.toml", "setup.py",
     "build.rs", "cargo.toml", "bunfig.toml", ".yarn/*", ".pnpmfile.cjs", "lefthook.yml",
     ".config/mise.toml", "eslint.config.*",
+    "tox.ini", "noxfile.py", "setup.cfg", "vite.config.*", "vitest.config.*", "jest.config.*",
+    "webpack.config.*", "playwright.config.*", "rakefile", "gemfile", ".python-version", ".nvmrc",
 )
 _SENSITIVE_PATTERNS = tuple(sorted({q for p in SENSITIVE for q in (p, "*/" + p)}))
 

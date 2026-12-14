@@ -342,8 +342,8 @@ class LeadTransferTest(unittest.TestCase):
         if add:
             sh("git", "add", "-A", cwd=self.f.lead)
         sh("git", "commit", "-q", "-m", "x", cwd=self.f.lead)
-        self.f.export()
-        rec = self.f.do_import("dotfiles-1")
+        seq = self.f.export()["seq"]
+        rec = self.f.do_import(f"dotfiles-{seq}")
         self.assertEqual(rec["result"], "accepted", rec)
         return rec["sensitive"]
 
@@ -354,6 +354,109 @@ class LeadTransferTest(unittest.TestCase):
     def test_symlink_neutral_name(self):
         os.symlink(".claude", self.f.lead / "docs")
         self.assertEqual(self._commit_all(), ["docs -> .claude"])
+
+    def _write_paths(self, *paths):
+        for rel in paths:
+            path = self.f.lead / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x\n")
+
+    def test_unchanged_symlink_target_reported_on_next_import(self):
+        os.symlink("docs/cfg", self.f.lead / ".claude")
+        self.assertEqual(self._commit_all(), [".claude -> docs/cfg"])
+        self._write_paths("docs/cfg/settings.json", "docs/cfg-old/settings.json")
+        self.assertEqual(self._commit_all(),
+                         ["docs/cfg/settings.json (below link .claude -> docs/cfg)"])
+
+    def test_symlink_in_other_incoming_tip_is_scanned(self):
+        os.symlink("docs/cfg", self.f.lead / ".claude")
+        self._commit_all()
+        sh("git", "checkout", "-q", "-b", "other", "HEAD^", cwd=self.f.lead)
+        self._write_paths("docs/cfg")  # A change to the target itself also counts.
+        sh("git", "add", "-A", cwd=self.f.lead)
+        sh("git", "commit", "-q", "-m", "target", cwd=self.f.lead)
+        self.f.export(bookmarks=("feat", "other"))
+        rec = self.f.do_import("dotfiles-2")
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual(rec["sensitive"], ["docs/cfg (below link .claude -> docs/cfg)"])
+
+    def test_symlink_target_hit_escapes_each_name(self):
+        os.symlink("docs/cfg\t", self.f.lead / "alias\n")
+        self._commit_all()
+        self._write_paths("docs/cfg\t/settings.json\n")
+        self.assertEqual(self._commit_all(), [
+            r"docs/cfg\t/settings.json\n (below link alias\n -> docs/cfg\t)",
+        ])
+
+    def test_replacing_symlink_with_sensitive_folder(self):
+        link = self.f.lead / ".claude"
+        os.symlink("docs/cfg", link)
+        self.assertEqual(self._commit_all(), [".claude -> docs/cfg"])
+        link.unlink()
+        self._write_paths(".claude/settings.json")
+        self.assertEqual(self._commit_all(), [".claude", ".claude/settings.json"])
+
+    def test_paths_below_tip_links_with_outside_targets(self):
+        # A tip cannot contain both a link and its descendant, so commit the
+        # files first, then replace their folders with links before importing.
+        self._write_paths("abs/old.txt", "sub/rel/old.txt", "elsewhere/ok.txt")
+        sh("git", "add", "-A", cwd=self.f.lead)
+        sh("git", "commit", "-q", "-m", "folders", cwd=self.f.lead)
+        for rel, target in (("abs", "/elsewhere"), ("sub/rel", "../../elsewhere")):
+            link = self.f.lead / rel
+            shutil.rmtree(link)
+            os.symlink(target, link)
+        self.assertEqual(self._commit_all(), [
+            "abs -> /elsewhere",
+            "abs/old.txt (below link abs -> /elsewhere)",
+            "sub/rel -> ../../elsewhere",
+            "sub/rel/old.txt (below link sub/rel -> ../../elsewhere)",
+        ])
+
+    def test_chained_symlink_with_target_suffix(self):
+        (self.f.lead / "nested").mkdir()
+        os.symlink("../jump/sub", self.f.lead / "nested/.claude")
+        os.symlink("docs/./cfg", self.f.lead / "jump")
+        self._commit_all()
+        self._write_paths("docs/cfg/sub/settings.json")
+        self.assertEqual(self._commit_all(), [
+            "docs/cfg/sub/settings.json (below link nested/.claude -> ../jump/sub)",
+        ])
+
+    def test_chain_over_eight_steps_is_a_hit(self):
+        for step in range(9):
+            os.symlink(f"link{step + 1}", self.f.lead / f"link{step}")
+        self._commit_all()
+        self.f.commit("unrelated\n")
+        self.f.export()
+        rec = self.f.do_import("dotfiles-2")
+        self.assertEqual(rec["result"], "accepted", rec)
+        self.assertEqual(rec["sensitive"], ["link0 -> link1 (link chain exceeds 8 steps)"])
+
+    def test_tip_tree_and_symlink_limits_refuse(self):
+        os.symlink("a.txt", self.f.lead / "link1")
+        os.symlink("a.txt", self.f.lead / "link2")
+        sh("git", "add", "-A", cwd=self.f.lead)
+        sh("git", "commit", "-q", "-m", "links", cwd=self.f.lead)
+        self.f.export()
+        for name, limit, message in (("MAX_TREE_ENTRIES", 2, "2 tree entries per tip"),
+                                     ("MAX_TIP_LINKS", 1, "1 symlinks"),
+                                     ("MAX_LINK_BYTES", 4, "4 bytes")):
+            with self.subTest(limit=name), unittest.mock.patch.object(lead_import, name, limit):
+                rec = self.f.do_import("dotfiles-1")
+                self.assertEqual(rec["result"], "refused", rec)
+                self.assertIn(message, rec["reason"])
+                self.assertIsNone(self.f.remote_ref())
+                self.assertEqual(self.f.incoming_refs(), "")
+        self.assertEqual(self.f.do_import("dotfiles-1")["result"], "accepted")
+
+    def test_sensitive_build_config_names(self):
+        names = ("TOX.INI", "Noxfile.py", "setup.cfg", "vite.config.ts", "Vitest.Config.mts",
+                 "jest.config.cjs", "Webpack.config.js", "playwright.config.ts", "Rakefile",
+                 "Gemfile", ".PYTHON-VERSION", ".nvmrc")
+        paths = [f"project/{name}" for name in names]
+        self._write_paths(*paths, "project/vitest.config", "project/Gemfile.lock")
+        self.assertEqual(self._commit_all(), sorted(paths))
 
     def test_symlink_target_control_chars_one_line(self):
         os.symlink("a\x1b]52;c;x\x07\nb\rc\td", self.f.lead / "lnk")
