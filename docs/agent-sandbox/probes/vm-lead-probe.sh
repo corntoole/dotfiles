@@ -116,7 +116,13 @@ home_dirs_clean() {
   done
   entries=$(find /home/lead/.config -mindepth 1 -maxdepth 1 -print -quit) || return 1
   [ -z "$entries" ] || return 1
-  entries=$(find /home/lead/.local -mindepth 1 -maxdepth 1 \! \( -name state -type d \) -print -quit) || return 1
+  # Claude Code writes its URL handler file at each interactive start; the
+  # next lead-claude start moves it to the quarantine. Nothing else may exist.
+  dir=/home/lead/.local
+  entries=$(find "$dir" -mindepth 1 \( -path "$dir/state" -type d -prune \) -o \
+    \! \( -path "$dir/share" -type d \) \! \( -path "$dir/share/applications" -type d \) \
+    \! \( -path "$dir/share/applications/claude-code-url-handler.desktop" -type f \) \
+    -print -quit) || return 1
   [ -z "$entries" ]
 }
 review_dir_write() {

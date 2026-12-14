@@ -1117,3 +1117,19 @@ Memory candidates (facts for the Mac lead):
   a jj workspace at the export commit, or the patch reverts other slices.
 - In VM-lead mode, `mkdir` in `/work` as lead is denied: make folders with
   `vm_run.py -- mkdir`.
+
+### 10.28 C11 live results and Mac lead fix (2026-12-14)
+
+Deployed: system `17vsxxzv`. Unit tests in the VM as agent: 53, 52, 163 OK.
+Live probes: env 37/1, lead 97/1, write 6/0. A signed commit and
+`lead-export` / `lead-import` work (`atelier-3`).
+
+Causes of the two fails, and the fix (Mac lead):
+
+1. `lead-home-setup.py` printed to stdout, before the Claude `stream-json`
+   output. It also printed lead-chosen names unescaped to the user's
+   terminal (found by reading; not tested live). Now: stderr, escaped.
+2. The env probe expected `id` to be refused. Claude Code runs it as a
+   read-only command. The probe now uses `touch`.
+3. The lead probe failed on `claude-code-url-handler.desktop`, which Claude
+   Code writes at each interactive start. The probe accepts that one file.

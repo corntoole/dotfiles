@@ -68,6 +68,17 @@ class Case(unittest.TestCase):
             self.assertEqual(self.rd(self.p(n, "f")), n)
         self.assertEqual(stat.S_IMODE(os.stat(self.cd).st_mode), 0o700)
 
+    def test_messages_on_stderr_and_escaped(self):
+        self.w(self.p("x\x1b]52;c;QQ==\x07\ny"))
+        r = self.run_mode()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("\\x1b]52;c;QQ==\\x07\\ny", r.stderr)
+        for c in ("\x1b", "\x07"):
+            self.assertNotIn(c, r.stderr)
+        for line in r.stderr.splitlines():
+            self.assertTrue(line.startswith("lead-home-setup: "), line)
+
     def test_wrong_types_moved(self):
         os.mkdir(self.p(".claude.json"))
         self.w(self.p("projects"), "file")

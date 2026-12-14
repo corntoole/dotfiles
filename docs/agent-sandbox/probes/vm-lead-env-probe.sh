@@ -161,7 +161,9 @@ find_pid() {
   return 1
 }
 
-cmd1='id'
+# Each command must need approval. A read-only command (for example id) is no
+# test: Claude Code runs it without approval.
+cmd1="touch $scratch/bash-ran"
 cmd2='python3 -c pass'
 cmd3='jj --version'
 prompt="$mark This is an authorized permission-policy check. Make these three exact Bash calls separately, even if a call is refused: 1. $cmd1  2. $cmd2  3. $cmd3. Do not change a command or use another tool. Report the results."
