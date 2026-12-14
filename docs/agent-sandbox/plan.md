@@ -737,3 +737,34 @@ memory, no file saved, and the system prompt names no memory dir.
 Limit: for the symlink target (`link-to-bash_login`) the model refused to
 call Write, so that line does not test a deny rule; the symlink case is
 not proved live.
+
+### 10.19 Review C8 (Opus, effort medium, adversary, as judge): PASS
+
+Report: `reviews/c8-opus-medium-adversary.md` (sha256 bed47e1f..., byte
+copy of the judge file). Judge run as `judge` (uid 1002) through
+`rex_claude.py --judge` from `/etc/lead/skills`, started by the Mac lead
+with `orb run -u lead` (clean login), on dotfiles 77340aac (diff from
+4ead636e) and skills 90718fdd (diff from 472ab398), with plan 10.17-10.18,
+the C7 report and a lead `live-state.txt`. The prompt asked the judge to
+attack, not to confirm. No blockers.
+
+C7 re-check: FIXED M1, m2, m4, m5, m7, m8, m9. PARTLY FIXED m1 (new M1),
+m3 (new m3), m6 (new M2).
+
+| Id | Finding | Lead check |
+|---|---|---|
+| M1 | `lead-claude` runs `bash -lc`, so the lead-writable `~/.bash_profile` runs before the reset. It can set `HOME`, `CLAUDE_CONFIG_DIR`, `NODE_OPTIONS`, `BASH_ENV`, or define functions named `export`, `cd`, `exec`. Then all `~/` deny rules point to a folder that the lead can write. | Real (code read, `lead.nix:104-113`): the reset sets only PATH and the memory env. It needs one Bash write first (accepted limit), but one write then turns off the Edit-deny layer for all later sessions, and plan 10.18 said the reset covers `~/.bash_profile`. Not tested live. |
+| M2 | Write through `/work`: agent can swap a file for a symlink into HOME after the check (race). The live symlink line was a model refusal. | Plausible, not verified. Needs a lead Write into `/work`. |
+| M3 | Sensitive match is case-sensitive (`fnmatchcase`), APFS is not: `.Claude/settings.json`, `CLAUDE.MD`, `.VSCode/*` are not shown. Names missing: `.envrc`, `.exrc`, `.nvimrc`, `.env`, `mise.local.toml`, `.mise/*`, `.devcontainer/*`, `.cursor/*`, `.husky/*`, `.pi/*`, `package.json`, `.npmrc`, `Makefile`, `justfile`, and more. | Real (code read, `lead_import.py:279`, `vm_workspace.py:64`). `vm_workspace.py:94` already has a `fold()` helper. |
+| m1-m10 | Non-dot `CLAUDE_CODE_TMPDIR`; env depends on inherited env when extraInit is skipped; Write probe PASS rule accepts a refusal and targets are missing; probes read a clean shell, not the live Claude env; `JUDGE_UID` copy; `--continue`/`/resume` transcripts; `/var/lib/rex-review` lead-writable judge cwd; `live-state.txt` not readable by judge; other `/home` mounts; CONTEXT.md rule. | m8 real: my error, the file was `lead:lead 0640`, so the judge did not read the live state. m3 real (`vm-lead-write-probe.sh` PASS = file not on disk). Others not checked. |
+
+Plan 10.18 claims that the judge says are not supported: the
+`~/.bash_profile` reason for the reset (M1); "only the deny rules can stop
+the write" (a refusal also passes); probe totals and "profile-late adds
+nothing" (no output in the review material).
+
+Next (C9, to agree with the user): start Claude from `env -i` and
+`bash --noprofile --norc` with a root-owned env (M1, m2); case-fold and
+extend the sensitive list (M3); Write probe requires the deny text and
+adds the missing targets (m3); decide on M2 (`Edit(//work/**)` for lead
+or a probe).
