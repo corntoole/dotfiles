@@ -2,6 +2,13 @@
 # Launch pi inside a macOS sandbox (sandbox-exec).
 # Reads: allowed, except credential paths under $HOME (see deny_rel below).
 # Writes: only the working directory, temp dirs, /dev, and ~/.pi.
+# Denied paths are blocked for BOTH reads and writes, even when they sit inside
+# the working directory or an extra writable directory (deny rules come last).
+#
+# NOT restricted: network access (outbound and inbound), processes, and
+# environment variables. The denylist protects the listed paths only. It does
+# not protect other secrets (.env files, ~/Library/Application Support, tokens in
+# the environment) and it does not stop data from being sent out over the network.
 #
 # Usage: pi-sandbox [pi args...]
 # Default pi args: --tools +codemode --model radius/team-lite
@@ -52,7 +59,7 @@ fi
 
 # Credential locations (relative to $HOME) that pi may not read or write.
 # Seatbelt uses the last matching rule, so these deny rules come after
-# "(allow default)". Add more with PI_SANDBOX_DENY_READ="rel/path:rel/path".
+# "(allow default)". Add more (blocked for reads and writes) with PI_SANDBOX_DENY_PATHS="rel/path:rel/path".
 deny_rel=(
   .ssh .gnupg .aws .azure .okta .kube .docker .netrc .vault-token
   .terraform.d .terraformrc
@@ -61,11 +68,11 @@ deny_rel=(
   .claude.json .claude/.credentials.json .claude/ssh
   Library/Keychains Library/Cookies
 )
-if [[ -n "${PI_SANDBOX_DENY_READ:-}" ]]; then
-  IFS=':' read -r -a deny_extra <<<"$PI_SANDBOX_DENY_READ"
+if [[ -n "${PI_SANDBOX_DENY_PATHS:-}" ]]; then
+  IFS=':' read -r -a deny_extra <<<"$PI_SANDBOX_DENY_PATHS"
   for rel in "${deny_extra[@]}"; do
     [[ -n "$rel" && "$rel" != /* && "$rel" != *..* ]] || {
-      echo "pi-sandbox: PI_SANDBOX_DENY_READ entries must be relative to \$HOME, without '..': $rel" >&2
+      echo "pi-sandbox: PI_SANDBOX_DENY_PATHS entries must be relative to \$HOME, without '..': $rel" >&2
       exit 1
     }
     deny_rel+=("$rel")
