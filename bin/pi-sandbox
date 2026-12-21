@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Launch pi inside a macOS sandbox (sandbox-exec).
-# Reads: allowed everywhere. Writes: only the working directory, temp dirs,
-# /dev, and ~/.pi.
+# Reads: allowed, except credential paths under $HOME (see deny_rel below).
+# Writes: only the working directory, temp dirs, /dev, and ~/.pi.
 #
 # Usage: pi-sandbox [pi args...]
 # Default pi args: --tools +codemode --model radius/team-lite
@@ -50,6 +50,35 @@ if [[ -n "${PI_SANDBOX_WRITE_DIRS:-}" ]]; then
   done
 fi
 
+# Credential locations (relative to $HOME) that pi may not read or write.
+# Seatbelt uses the last matching rule, so these deny rules come after
+# "(allow default)". Add more with PI_SANDBOX_DENY_READ="rel/path:rel/path".
+deny_rel=(
+  .ssh .gnupg .aws .azure .okta .kube .docker .netrc .vault-token
+  .terraform.d .terraformrc
+  .config/gh .config/gcloud .config/op .config/github-copilot
+  .local/share/atuin
+  .claude.json .claude/.credentials.json .claude/ssh
+  Library/Keychains Library/Cookies
+)
+if [[ -n "${PI_SANDBOX_DENY_READ:-}" ]]; then
+  IFS=':' read -r -a deny_extra <<<"$PI_SANDBOX_DENY_READ"
+  for rel in "${deny_extra[@]}"; do
+    [[ -n "$rel" && "$rel" != /* && "$rel" != *..* ]] || {
+      echo "pi-sandbox: PI_SANDBOX_DENY_READ entries must be relative to \$HOME, without '..': $rel" >&2
+      exit 1
+    }
+    deny_rel+=("$rel")
+  done
+fi
+deny_rules=""
+for rel in "${deny_rel[@]}"; do
+  # Escape backslash and double quote for the profile string.
+  esc="${rel//\\/\\\\}"
+  esc="${esc//\"/\\\"}"
+  deny_rules+="(deny file-read* file-write* (subpath (string-append (param \"HOME_DIR\") \"/$esc\")))"$'\n'
+done
+
 profile='(version 1)
 (allow default)
 (deny file-write* (subpath "/"))
@@ -60,7 +89,8 @@ profile='(version 1)
   (subpath "/private/var/folders")
   (subpath "/dev")
   (subpath (string-append (param "HOME_DIR") "/.pi"))
-'"$extra_rules"')'
+'"$extra_rules"')
+'"$deny_rules"
 
 exec sandbox-exec \
   -D "WORKDIR=$workdir" \
