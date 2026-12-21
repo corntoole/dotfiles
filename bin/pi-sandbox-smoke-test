@@ -76,8 +76,24 @@ check() { # check <label> <output> <name> <expected>
 run() { # run <workdir> <neighbor file> [env assignments...]
   local wd="$1" neighbor="$2"
   shift 2
-  (cd "$wd" && env HOME="$fakehome" PATH="$root/bin:$PATH" \
+  # Drop the caller's own policy settings, so only the case's overrides apply.
+  (cd "$wd" && env -u PI_SANDBOX_WRITE_DIRS -u PI_SANDBOX_DENY_PATHS \
+    HOME="$fakehome" PATH="$root/bin:$PATH" \
     NEIGHBOR="$neighbor" OUTSIDE="$root/outside" "$@" "$launcher" 2>&1)
+}
+
+launch() { # launch <label> <run args...>; puts the output in $out
+  local label="$1" status
+  shift
+  out="$(run "$@")"
+  status=$?
+  if ((status == 0)); then
+    printf 'PASS  %-34s %s\n' "$label: launcher-exit" 0
+  else
+    printf 'FAIL  %-34s expected 0, got %d. Output:\n' "$label: launcher-exit" "$status"
+    printf '%s\n' "$out" | sed 's/^/      | /'
+    fail=1
+  fi
 }
 
 verify() { # verify <label> <output>
@@ -94,19 +110,19 @@ verify() { # verify <label> <output>
 }
 
 echo "== A: workdir is a subdirectory of HOME"
-out="$(run "$fakehome/work" "$fakehome/work/neighbor.txt")"
+launch A "$fakehome/work" "$fakehome/work/neighbor.txt"
 verify A "$out"
 
 echo "== B: workdir is HOME itself (deny rules must override the writable workdir)"
-out="$(run "$fakehome" "$fakehome/keep/neighbor.txt" 2>/dev/null)"
+launch B "$fakehome" "$fakehome/keep/neighbor.txt"
 verify B "$out"
 
 echo "== C: a denied path is also listed as an extra writable dir"
-out="$(run "$fakehome/work" "$fakehome/work/neighbor.txt" PI_SANDBOX_WRITE_DIRS="$fakehome/.ssh")"
+launch C "$fakehome/work" "$fakehome/work/neighbor.txt" PI_SANDBOX_WRITE_DIRS="$fakehome/.ssh"
 verify C "$out"
 
 echo "== D: PI_SANDBOX_DENY_PATHS adds a denied path"
-out="$(run "$fakehome/work" "$fakehome/work/neighbor.txt" PI_SANDBOX_DENY_PATHS="work")"
+launch D "$fakehome/work" "$fakehome/work/neighbor.txt" PI_SANDBOX_DENY_PATHS="work"
 check D "$out" read-neighbor blocked
 check D "$out" write-neighbor blocked
 
