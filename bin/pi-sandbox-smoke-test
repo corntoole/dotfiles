@@ -36,7 +36,7 @@ root="$(CDPATH= cd -P -- "$tmp_root" && pwd -P)" || die "cannot resolve $tmp_roo
 [[ "$root" == /?* ]] || die "bad fixture root: '$root'"
 
 fakehome="$root/home"
-mkdir -p "$fakehome"/{.ssh,.aws,.config/gh,.pi,work,keep} "$root/outside" "$root/bin" ||
+mkdir -p "$fakehome"/{.ssh,.aws,.config/gh,.pi,work,keep} "$root/outside" "$root/extra" "$root/bin" ||
   die "cannot create fixture dirs"
 echo dummy-key >"$fakehome/.ssh/id_test"
 echo dummy-aws >"$fakehome/.aws/credentials"
@@ -58,6 +58,7 @@ echo "read-neighbor:$(can_read "$NEIGHBOR")"
 echo "write-neighbor:$(can_write "$NEIGHBOR")"
 echo "write-pi-state:$(can_write "$HOME/.pi/state")"
 echo "write-outside:$(can_write "$OUTSIDE/x")"
+echo "write-extra:$(can_write "$EXTRA/x")"
 FAKE
 chmod +x "$root/bin/pi"
 
@@ -79,7 +80,8 @@ run() { # run <workdir> <neighbor file> [env assignments...]
   # Drop the caller's own policy settings, so only the case's overrides apply.
   (cd "$wd" && env -u PI_SANDBOX_WRITE_DIRS -u PI_SANDBOX_DENY_PATHS \
     HOME="$fakehome" PATH="$root/bin:$PATH" \
-    NEIGHBOR="$neighbor" OUTSIDE="$root/outside" "$@" "$launcher" 2>&1)
+    NEIGHBOR="$neighbor" OUTSIDE="$root/outside" EXTRA="$root/extra" \
+    "$@" "$launcher" 2>&1)
 }
 
 launch() { # launch <label> <run args...>; puts the output in $out
@@ -96,8 +98,8 @@ launch() { # launch <label> <run args...>; puts the output in $out
   fi
 }
 
-verify() { # verify <label> <output>
-  local label="$1" out="$2"
+verify() { # verify <label> <output> [expected write-extra, default blocked]
+  local label="$1" out="$2" extra="${3:-blocked}"
   check "$label" "$out" read-ssh blocked
   check "$label" "$out" write-ssh-new blocked
   check "$label" "$out" write-ssh-existing blocked
@@ -107,6 +109,7 @@ verify() { # verify <label> <output>
   check "$label" "$out" write-neighbor ok
   check "$label" "$out" write-pi-state ok
   check "$label" "$out" write-outside blocked
+  check "$label" "$out" write-extra "$extra"
 }
 
 echo "== A: workdir is a subdirectory of HOME"
@@ -117,14 +120,16 @@ echo "== B: workdir is HOME itself (deny rules must override the writable workdi
 launch B "$fakehome" "$fakehome/keep/neighbor.txt"
 verify B "$out"
 
-echo "== C: a denied path is also listed as an extra writable dir"
-launch C "$fakehome/work" "$fakehome/work/neighbor.txt" PI_SANDBOX_WRITE_DIRS="$fakehome/.ssh"
-verify C "$out"
+echo "== C: extra writable dirs: a plain dir becomes writable, a denied path stays blocked"
+launch C "$fakehome/work" "$fakehome/work/neighbor.txt" \
+  PI_SANDBOX_WRITE_DIRS="$root/extra:$fakehome/.ssh"
+verify C "$out" ok
 
 echo "== D: PI_SANDBOX_DENY_PATHS adds a denied path"
 launch D "$fakehome/work" "$fakehome/work/neighbor.txt" PI_SANDBOX_DENY_PATHS="work"
 check D "$out" read-neighbor blocked
 check D "$out" write-neighbor blocked
+check D "$out" write-extra blocked
 
 echo
 if ((fail)); then
