@@ -66,6 +66,7 @@ in
     # The other links here stay out-of-store by the user's choice: review lead
     # commits only in a separate jj workspace, never in this checkout.
     ".config/claude/lead-plugin".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/lead-plugin";
+    ".local/bin/pi-sandbox".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/bin/pi-sandbox";
   };
 
   home.sessionVariables = {

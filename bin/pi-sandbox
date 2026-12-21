@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Launch pi inside a macOS sandbox (sandbox-exec).
+# Reads: allowed everywhere. Writes: only the working directory, temp dirs,
+# /dev, and ~/.pi.
+#
+# Usage: pi-sandbox [pi args...]
+# Default pi args: --tools +codemode --model radius/team-lite
+# Extra args are appended after the defaults.
+# Env: PI_SANDBOX_WRITE_DIRS="/path/a:/path/b" adds more writable directories.
+set -euo pipefail
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "pi-sandbox: macOS only (needs sandbox-exec)" >&2
+  exit 1
+fi
+
+# sandbox-exec compares real paths, so resolve symlinks.
+workdir="$(pwd -P)"
+home_dir="$(cd "$HOME" && pwd -P)"
+
+extra_rules=""
+params=()
+if [[ -n "${PI_SANDBOX_WRITE_DIRS:-}" ]]; then
+  i=0
+  IFS=':' read -r -a extra_dirs <<<"$PI_SANDBOX_WRITE_DIRS"
+  for dir in "${extra_dirs[@]}"; do
+    [[ -n "$dir" ]] || continue
+    params+=(-D "EXTRA_$i=$dir")
+    extra_rules+="        (subpath (param \"EXTRA_$i\"))"$'\n'
+    i=$((i + 1))
+  done
+fi
+
+profile='(version 1)
+(allow default)
+(deny file-write* (subpath "/"))
+(allow file-write*
+  (subpath (param "WORKDIR"))
+  (subpath "/tmp")
+  (subpath "/private/tmp")
+  (subpath "/private/var/folders")
+  (subpath "/dev")
+  (subpath (string-append (param "HOME_DIR") "/.pi"))
+'"$extra_rules"')'
+
+exec sandbox-exec \
+  -D "WORKDIR=$workdir" \
+  -D "HOME_DIR=$home_dir" \
+  ${params[@]+"${params[@]}"} \
+  -p "$profile" \
+  pi --tools +codemode --model radius/team-lite "$@"
