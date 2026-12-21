@@ -16,7 +16,7 @@ fi
 
 # sandbox-exec compares real paths, so resolve symlinks.
 workdir="$(pwd -P)"
-home_dir="$(cd "$HOME" && pwd -P)"
+home_dir="$(CDPATH= cd -- "$HOME" && pwd -P)"
 
 # A writable "/" would remove all write protection.
 if [[ "$workdir" == "/" ]]; then
@@ -34,7 +34,7 @@ if [[ -n "${PI_SANDBOX_WRITE_DIRS:-}" ]]; then
   IFS=':' read -r -a extra_dirs <<<"$PI_SANDBOX_WRITE_DIRS"
   for dir in "${extra_dirs[@]}"; do
     [[ -n "$dir" ]] || continue
-    if ! real="$(cd "$dir" 2>/dev/null && pwd -P)"; then
+    if ! real="$(CDPATH= cd -- "$dir" 2>/dev/null && pwd -P)"; then
       echo "pi-sandbox: PI_SANDBOX_WRITE_DIRS entry is not a directory: $dir" >&2
       exit 1
     fi
