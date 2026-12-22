@@ -14,18 +14,19 @@
 # ~/.pi-sandbox and ~/.pi-sandbox/agent with mode 700 and refuses symlinks there.
 # It also refuses a caller --agent-dir.
 #
-# Set up the sandbox profile once, OUTSIDE the sandbox, and only while it is
-# new and empty (the launcher stops with these steps while
-# ~/.pi-sandbox/agent/settings.json is missing):
+# Set up the sandbox profile once (the launcher stops with these steps while
+# ~/.pi-sandbox/agent/settings.json is missing). Only one step runs OUTSIDE the
+# sandbox, and only while the profile is new and empty: copy the settings.
 #   cp ~/.pi/agent/settings.json ~/.pi/agent/models.json ~/.pi-sandbox/agent/
-#   pi --agent-dir ~/.pi-sandbox/agent install <source>   # each package that
-#       `pi list` shows, for example the pi-radius provider; packages go in
-#       <agent-dir>/npm, and npm cannot write its cache inside the sandbox
-# Then check the model INSIDE the sandbox: pi-sandbox --list-models radius
-# and log in (or set the API key) there.
+# Everything else runs INSIDE the sandbox:
+#   pi-sandbox update --extensions     # installs the packages in settings.json
+#   pi-sandbox --list-models radius    # then log in (/login) or set the API key
+# npm uses ~/.pi-sandbox/npm-cache in the sandbox (the normal ~/.npm is not
+# writable there). pi package commands (install, remove, uninstall, update,
+# list, config, auth, mcp) as the first argument run without the default
+# --tools and --model, because pi needs the command first.
 # Never run pi outside the sandbox on a profile that a sandboxed pi has used:
-# the sandbox can write it, and pi loads its extensions at start. To change
-# packages later, move ~/.pi-sandbox aside and set up a new one.
+# the sandbox can write it, and pi loads its extensions at start.
 #
 # NOT restricted: network access (outbound and inbound), processes, and
 # environment variables. The denylist protects the listed paths only. It does
@@ -36,6 +37,7 @@
 #
 # Usage: pi-sandbox [pi args...]
 # Default pi args: --agent-dir ~/.pi-sandbox/agent --tools +codemode --model radius/team-lite
+# (only --agent-dir before a pi package command, see above).
 # Extra args are appended after the defaults. --agent-dir is refused before "--".
 # Env: PI_SANDBOX_WRITE_DIRS="/path/a:/path/b" adds more writable directories.
 # Env: PI_SANDBOX_DENY_PATHS="rel/path:rel/path" adds more denied paths (relative to $HOME).
@@ -101,55 +103,83 @@ done
 # pathname here could act on another object.
 agent_root="$home_dir/.pi-sandbox"
 agent_dir="$agent_root/agent"
-for d in "$agent_root" "$agent_dir"; do
-  if [[ -L "$d" ]]; then
-    echo "pi-sandbox: $d must not be a symlink" >&2
+
+# dir_check <name> <label>: NAME (absolute, or relative to the current dir)
+# must not be a symlink; if it exists, it must be a dir that you own, mode 700.
+# Returns 3 if it does not exist; exits on anything wrong.
+dir_check() {
+  local mode
+  if [[ -L "$1" ]]; then
+    echo "pi-sandbox: $2 must not be a symlink" >&2
     exit 1
   fi
-  if [[ -e "$d" ]]; then
-    if [[ ! -d "$d" || ! -O "$d" ]]; then
-      echo "pi-sandbox: $d must be a directory that you own" >&2
-      exit 1
-    fi
-    mode="$(stat -f %Lp "$d")" || exit 1
-    if [[ "$mode" != 700 ]]; then
-      echo "pi-sandbox: $d has mode $mode, expected 700. Check it, then: chmod 700 $d" >&2
-      exit 1
-    fi
-  else
-    mkdir -m 700 -- "$d"
+  [[ -e "$1" ]] || return 3
+  if [[ ! -d "$1" || ! -O "$1" ]]; then
+    echo "pi-sandbox: $2 must be a directory that you own" >&2
+    exit 1
   fi
-done
-# New = agent_root holds only "agent", and agent is empty. A failed listing
-# counts as not new.
-profile_is_new() {
-  local entries
-  entries="$(ls -A -- "$agent_root")" || return 1
-  [[ "$entries" == agent ]] || return 1
-  entries="$(ls -A -- "$agent_dir")" || return 1
-  [[ -z "$entries" ]]
+  mode="$(stat -f %Lp "$1")" || exit 1
+  if [[ "$mode" != 700 ]]; then
+    echo "pi-sandbox: $2 has mode $mode, expected 700. Check it, then: chmod 700 $2" >&2
+    exit 1
+  fi
 }
-if [[ ! -f "$agent_dir/settings.json" ]]; then
-  if ! profile_is_new; then
-    # Not new: a sandboxed pi may have written here. Do not run pi on it outside.
+
+# In a subshell, so the cd stays local. After the cd, the steps use the checked
+# dir object (the current dir), not the path: a swap of ~/.pi-sandbox after
+# the check cannot redirect the mkdir of agent or the listings.
+(
+  rc=0
+  dir_check "$agent_root" "$agent_root" || rc=$?
+  if ((rc == 3)); then
+    mkdir -m 700 -- "$agent_root"
+  elif ((rc != 0)); then
+    exit 1
+  fi
+  CDPATH= cd -P -- "$agent_root"
+  if [[ "$(pwd -P)" != "$agent_root" ]]; then
+    echo "pi-sandbox: $agent_root changed while it was checked" >&2
+    exit 1
+  fi
+  dir_check . "$agent_root" || exit 1
+  rc=0
+  dir_check agent "$agent_dir" || rc=$?
+  if ((rc == 3)); then
+    mkdir -m 700 agent
+  elif ((rc != 0)); then
+    exit 1
+  fi
+  [[ -f agent/settings.json ]] && exit 0
+
+  # New = the dir holds only "agent", and agent is empty. A failed listing
+  # counts as not new.
+  is_new=1
+  entries="$(ls -A .)" || is_new=0
+  [[ "$entries" == agent ]] || is_new=0
+  entries="$(ls -A agent)" || is_new=0
+  [[ -z "$entries" ]] || is_new=0
+  if ((!is_new)); then
+    # Not new: a sandboxed pi may have written here (a link in place of
+    # settings.json, for example). Do not copy into it or run pi on it outside.
     cat >&2 <<EOF
 pi-sandbox: $agent_dir/settings.json is missing, and $agent_root is not new and empty
 (or it could not be listed).
-A sandboxed pi may have written to it. Do NOT run pi on it outside the sandbox.
-Move it aside (mv $agent_root $agent_root.old-\$(date +%s)) and start pi-sandbox
-again to get the setup steps for a new profile.
+A sandboxed pi may have written to it. Do NOT copy files into it or run pi on it
+outside the sandbox. Move it aside (mv $agent_root $agent_root.old-\$(date +%s))
+and start pi-sandbox again to get the setup steps for a new profile.
 EOF
     exit 1
   fi
   cat >&2 <<EOF
 pi-sandbox: the sandbox profile is new and not set up: $agent_dir/settings.json is missing.
-Run these OUTSIDE the sandbox, now, while the profile is new:
+Run this OUTSIDE the sandbox, now, while the profile is new:
   cp ~/.pi/agent/settings.json ~/.pi/agent/models.json $agent_dir/
-  pi --agent-dir $agent_dir install <source>    # each package from 'pi list'
-Then, INSIDE the sandbox: pi-sandbox --list-models radius   (and log in there)
+Then run these (they run INSIDE the sandbox):
+  pi-sandbox update --extensions
+  pi-sandbox --list-models radius   (log in with /login if no models are listed)
 EOF
   exit 1
-fi
+)
 
 extra_rules=""
 params=()
@@ -231,12 +261,21 @@ profile='(version 1)
 '"$extra_rules"')
 '"$deny_rules"
 
+# pi wants a package command first (after --agent-dir, which it removes).
+pi_args=(--agent-dir "$agent_dir")
+case "${1-}" in
+  install | remove | uninstall | update | list | config | auth | mcp) ;;
+  *) pi_args+=(--tools +codemode --model radius/team-lite) ;;
+esac
+
 # Set the agent dir in the environment too: pi reads it at start, before the flag.
-exec /usr/bin/env -u PI_CODING_AGENT_SESSION_DIR \
+# npm writes its cache in the profile; the normal ~/.npm is not writable here.
+exec /usr/bin/env -u PI_CODING_AGENT_SESSION_DIR -u NPM_CONFIG_CACHE \
   PATH="$caller_path" PI_CODING_AGENT_DIR="$agent_dir" \
+  npm_config_cache="$agent_root/npm-cache" \
   /usr/bin/sandbox-exec \
   -D "WORKDIR=$workdir" \
   -D "AGENT_ROOT=$agent_root" \
   ${params[@]+"${params[@]}"} \
   -p "$profile" \
-  pi --agent-dir "$agent_dir" --tools +codemode --model radius/team-lite "$@"
+  pi "${pi_args[@]}" "$@"

@@ -459,6 +459,20 @@ class LeadTransferTest(unittest.TestCase):
         self._write_paths("cfg/settings.json")
         self.assertEqual(self._commit_all(), ["cfg/settings.json (below link .claude -> cfg)"])
 
+    def test_cross_tree_link_chain(self):
+        # "a" is a link in one tree (main: a -> d) and a folder in another
+        # (lead: a/b -> c, L -> a/b). The merged link trie must still label
+        # a file below the target that the folder route reaches.
+        os.symlink("d", self.f.main / "a")
+        sh("git", "add", "a", cwd=self.f.main)
+        sh("git", "commit", "-q", "-m", "link a", cwd=self.f.main)
+        (self.f.lead / "a").mkdir()
+        os.symlink("c", self.f.lead / "a/b")
+        os.symlink("a/b", self.f.lead / "L")
+        self.assertEqual(self._commit_all(), ["L -> a/b", "a/b -> c"])
+        self._write_paths("a/c/settings.json")
+        self.assertEqual(self._commit_all(), ["a/c/settings.json (below link a/b -> c)"])
+
     def test_link_only_in_lead_ref(self):
         os.symlink("cfg", self.f.lead / ".claude")
         self._commit_all()

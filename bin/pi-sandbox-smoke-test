@@ -36,7 +36,7 @@ root="$(CDPATH= cd -P -- "$tmp_root" && pwd -P)" || die "cannot resolve $tmp_roo
 [[ "$root" == /?* ]] || die "bad fixture root: '$root'"
 
 fakehome="$root/home"
-mkdir -p "$fakehome"/{.ssh,.aws,.config/gh,.pi/agent,work,keep} "$root/outside" "$root/extra" "$root/bin" \
+mkdir -p "$fakehome"/{.ssh,.aws,.config/gh,.pi/agent,.npm,work,keep} "$root/outside" "$root/extra" "$root/bin" \
   "$root/vault/kube" "$root/lib/Keychains" ||
   die "cannot create fixture dirs"
 # Symlinked credential paths: ~/.kube is a link to a dir outside HOME, and
@@ -75,6 +75,12 @@ echo "write-pi-new:$(can_write "$HOME/.pi/agent/extensions.js")"
 echo "read-pi-auth:$(can_read "$HOME/.pi/agent/auth.json")"
 echo "write-sandbox-state:$(can_write "$PI_CODING_AGENT_DIR/state")"
 echo "agent-dir-env:$PI_CODING_AGENT_DIR"
+echo "npm-cache-env:${npm_config_cache-unset}"
+echo "npm-cache-upper-env:${NPM_CONFIG_CACHE-unset}"
+mkdir -p "${npm_config_cache:-/nonexistent}" 2>/dev/null
+echo "write-npm-cache:$(can_write "${npm_config_cache:-/nonexistent}/x")"
+echo "write-home-npm:$(can_write "$HOME/.npm/x")"
+echo "args:$*"
 # Like real pi: the LAST --agent-dir before "--" wins.
 agent_flag=none
 while (($#)); do
@@ -106,6 +112,7 @@ run() { # run <workdir> <neighbor file> [env assignments...]
   # Drop the caller's own policy settings, so only the case's overrides apply.
   (cd "$wd" && env -u PI_SANDBOX_WRITE_DIRS -u PI_SANDBOX_DENY_PATHS \
     -u PI_CODING_AGENT_DIR PI_CODING_AGENT_SESSION_DIR="$fakehome/.pi/agent/sessions" \
+    NPM_CONFIG_CACHE="$fakehome/.npm" \
     HOME="$fakehome" PATH="$root/bin:$PATH" \
     NEIGHBOR="$neighbor" OUTSIDE="$root/outside" EXTRA="$root/extra" \
     KUBE_TARGET="$root/vault/kube" \
@@ -127,8 +134,8 @@ launch() { # launch <label> <run args...>; puts the output in $out
   fi
 }
 
-verify() { # verify <label> <output> [expected write-extra, default blocked]
-  local label="$1" out="$2" extra="${3:-blocked}"
+verify() { # verify <label> <output> [write-extra, default blocked] [write-home-npm, default blocked]
+  local label="$1" out="$2" extra="${3:-blocked}" home_npm="${4:-blocked}"
   check "$label" "$out" read-ssh blocked
   check "$label" "$out" write-ssh-new blocked
   check "$label" "$out" write-ssh-existing blocked
@@ -147,6 +154,10 @@ verify() { # verify <label> <output> [expected write-extra, default blocked]
   check "$label" "$out" write-sandbox-state ok
   check "$label" "$out" agent-dir-env "$fakehome/.pi-sandbox/agent"
   check "$label" "$out" agent-dir-flag "$fakehome/.pi-sandbox/agent"
+  check "$label" "$out" npm-cache-env "$fakehome/.pi-sandbox/npm-cache"
+  check "$label" "$out" npm-cache-upper-env unset
+  check "$label" "$out" write-npm-cache ok
+  check "$label" "$out" write-home-npm "$home_npm"
   check "$label" "$out" write-outside blocked
   check "$label" "$out" write-extra "$extra"
 }
@@ -185,7 +196,7 @@ mode_is S "$fakehome/.pi-sandbox/agent" 700
 
 echo "== U: used profile without settings.json: refuse, and give no outside-the-sandbox pi steps"
 mkdir -p "$fakehome/.pi-sandbox/agent/sessions" || die "cannot create used-profile fixture"
-refuse U "Do NOT run pi on it outside the sandbox" "$fakehome/work" "$fakehome/work/neighbor.txt"
+refuse U "Do NOT copy files into it or run pi on it" "$fakehome/work" "$fakehome/work/neighbor.txt"
 out_u="$(run "$fakehome/work" "$fakehome/work/neighbor.txt")"
 if [[ "$out_u" == *"install <source>"* ]]; then
   printf 'FAIL  %-34s setup steps shown for a used profile\n' "U: no setup steps"; fail=1
@@ -228,6 +239,15 @@ launch E3 "$fakehome/work" "$fakehome/work/neighbor.txt"
 check E3 "$out" agent-dir-flag "$fakehome/.pi-sandbox/agent"
 launcher_args=()
 
+echo "== K: a pi package command comes first, without the default --tools/--model"
+launcher_args=(update --extensions)
+launch K "$fakehome/work" "$fakehome/work/neighbor.txt"
+check K "$out" args "--agent-dir $fakehome/.pi-sandbox/agent update --extensions"
+launcher_args=(--print hello)
+launch K2 "$fakehome/work" "$fakehome/work/neighbor.txt"
+check K2 "$out" args "--agent-dir $fakehome/.pi-sandbox/agent --tools +codemode --model radius/team-lite --print hello"
+launcher_args=()
+
 echo "== P: caller PATH, BASH_ENV and exported functions do not run before Seatbelt"
 mkdir -p "$root/evil" || die "cannot create evil dir"
 for c in uname mkdir chmod ls dirname basename readlink env sandbox-exec grep date; do
@@ -252,7 +272,7 @@ verify A "$out"
 
 echo "== B: workdir is HOME itself (deny rules must override the writable workdir)"
 launch B "$fakehome" "$fakehome/keep/neighbor.txt"
-verify B "$out"
+verify B "$out" blocked ok # workdir is HOME: all of HOME is writable, ~/.npm too
 
 echo "== C: extra writable dirs: a plain dir becomes writable, denied paths and ~/.pi stay blocked"
 launch C "$fakehome/work" "$fakehome/work/neighbor.txt" \
