@@ -17,8 +17,9 @@ Why:
 - `--setting-sources user`: a lead can write project files, and project or local
   `additionalDirectories` become sandbox write roots. Only user settings load.
 - Empty cwd: the sandbox always lets Bash write the cwd.
-- `lead-plugin` gives the rex-team skill (a link to atelier `.agents/skills/rex-team`,
-  which the policy write-protects). Start it with `/rex-team` (or `/lead:rex-team`).
+- `lead-plugin` gives the rex-team, optmem, retro and writing-for-agents skills
+  (links into atelier `.agents/skills`, which the policy write-protects). Start
+  one with `/<name>` (or `/lead:<name>`), for example `/rex-team`.
 - The atelier `.claude/settings.json` link to the same policy is only a backstop for
   a plain `claude` started in atelier.
 
