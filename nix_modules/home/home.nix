@@ -66,7 +66,13 @@ in
     # The other links here stay out-of-store by the user's choice: review lead
     # commits only in a separate jj workspace, never in this checkout.
     ".config/claude/lead-plugin".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/dot_config/claude/lead-plugin";
-    ".local/bin/pi-sandbox".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/bin/pi-sandbox";
+    # Store copy, not a link into the checkout: a sandboxed pi can write its
+    # workdir, and the launcher runs before Seatbelt applies. Edits to
+    # bin/pi-sandbox take effect after the next switch.
+    ".local/bin/pi-sandbox" = {
+      source = ../../bin/pi-sandbox;
+      executable = true;
+    };
   };
 
   home.sessionVariables = {

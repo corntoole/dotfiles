@@ -1,22 +1,54 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # Launch pi inside a macOS sandbox (sandbox-exec).
 # Reads: allowed, except credential paths under $HOME (see deny_rel below).
-# Writes: only the working directory, temp dirs, /dev, and ~/.pi.
+# Writes: only the working directory, temp dirs, /dev, and the sandbox agent dir.
 # Denied paths are blocked for BOTH reads and writes, even when they sit inside
 # the working directory or an extra writable directory (deny rules come last).
+# A denied path that is a symlink, or that has a symlinked parent, is also
+# denied at its resolved target.
+#
+# Pi state: the sandboxed pi uses its own agent dir, ~/.pi-sandbox/agent
+# (settings, auth, models, extensions, sessions). The normal ~/.pi is read-only
+# inside the sandbox and ~/.pi/agent/auth.json is denied, so a sandboxed session
+# cannot change what a later unsandboxed pi loads. The launcher makes
+# ~/.pi-sandbox and ~/.pi-sandbox/agent with mode 700 and refuses symlinks there.
+# It also refuses a caller --agent-dir.
+#
+# Set up the sandbox profile once, OUTSIDE the sandbox, and only while it is
+# new and empty (the launcher stops with these steps while
+# ~/.pi-sandbox/agent/settings.json is missing):
+#   cp ~/.pi/agent/settings.json ~/.pi/agent/models.json ~/.pi-sandbox/agent/
+#   pi --agent-dir ~/.pi-sandbox/agent install <source>   # each package that
+#       `pi list` shows, for example the pi-radius provider; packages go in
+#       <agent-dir>/npm, and npm cannot write its cache inside the sandbox
+# Then check the model INSIDE the sandbox: pi-sandbox --list-models radius
+# and log in (or set the API key) there.
+# Never run pi outside the sandbox on a profile that a sandboxed pi has used:
+# the sandbox can write it, and pi loads its extensions at start. To change
+# packages later, move ~/.pi-sandbox aside and set up a new one.
 #
 # NOT restricted: network access (outbound and inbound), processes, and
 # environment variables. The denylist protects the listed paths only. It does
 # not protect other secrets (.env files, ~/Library/Application Support, tokens in
 # the environment) and it does not stop data from being sent out over the network.
+# The working directory is writable, so pi can change project files that other
+# tools load later (project .pi/ settings, .envrc, git hooks, build scripts).
 #
 # Usage: pi-sandbox [pi args...]
-# Default pi args: --tools +codemode --model radius/team-lite
-# Extra args are appended after the defaults.
+# Default pi args: --agent-dir ~/.pi-sandbox/agent --tools +codemode --model radius/team-lite
+# Extra args are appended after the defaults. --agent-dir is refused before "--".
 # Env: PI_SANDBOX_WRITE_DIRS="/path/a:/path/b" adds more writable directories.
+# Env: PI_SANDBOX_DENY_PATHS="rel/path:rel/path" adds more denied paths (relative to $HOME).
+#
+# Commands before Seatbelt are trusted: /bin/bash (part of macOS, SIP-protected;
+# -p: no BASH_ENV, no exported functions), and a fixed PATH of system dirs. The
+# caller's PATH goes back only to the sandboxed process (it finds pi there).
 set -euo pipefail
+caller_path="${PATH-}"
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 
-if [[ "$(uname -s)" != "Darwin" ]]; then
+if [[ "$(/usr/bin/uname -s)" != "Darwin" ]]; then
   echo "pi-sandbox: macOS only (needs sandbox-exec)" >&2
   exit 1
 fi
@@ -32,6 +64,91 @@ if [[ "$workdir" == "/" ]]; then
 fi
 if [[ "$workdir" == "$home_dir" ]]; then
   echo "pi-sandbox: warning: working directory is your home directory; all of it is writable" >&2
+fi
+
+# Print the physical path of $1: follow symlinks in every part, the last part
+# too. The last part may be missing (or a dangling link); its parent must exist.
+# Returns 1 if a parent is missing or there are too many links.
+resolve_path() {
+  local p="$1" dir base target n=0
+  while :; do
+    dir="$(CDPATH= cd -P -- "$(dirname -- "$p")" 2>/dev/null && pwd -P)" || return 1
+    base="$(basename -- "$p")"
+    p="${dir%/}/$base"
+    [[ -L "$p" ]] || break
+    target="$(readlink -- "$p")" || return 1
+    [[ "$target" == /* ]] || target="$dir/$target"
+    p="$target"
+    n=$((n + 1))
+    ((n < 40)) || return 1
+  done
+  printf '%s\n' "$p"
+}
+
+# pi takes the last --agent-dir before "--", so a caller copy would win.
+for arg in "$@"; do
+  [[ "$arg" == -- ]] && break
+  if [[ "$arg" == --agent-dir || "$arg" == --agent-dir=* ]]; then
+    echo "pi-sandbox: --agent-dir is set by the launcher; do not pass it" >&2
+    exit 1
+  fi
+done
+
+# Separate agent dir for the sandboxed pi (see "Pi state" above). Check before
+# creating, so nothing is made in a symlink target; owner-only, so session
+# transcripts are not readable by other local users. Existing dirs are only
+# checked, never changed: a sandboxed session can swap them, so a chmod by
+# pathname here could act on another object.
+agent_root="$home_dir/.pi-sandbox"
+agent_dir="$agent_root/agent"
+for d in "$agent_root" "$agent_dir"; do
+  if [[ -L "$d" ]]; then
+    echo "pi-sandbox: $d must not be a symlink" >&2
+    exit 1
+  fi
+  if [[ -e "$d" ]]; then
+    if [[ ! -d "$d" || ! -O "$d" ]]; then
+      echo "pi-sandbox: $d must be a directory that you own" >&2
+      exit 1
+    fi
+    mode="$(stat -f %Lp "$d")" || exit 1
+    if [[ "$mode" != 700 ]]; then
+      echo "pi-sandbox: $d has mode $mode, expected 700. Check it, then: chmod 700 $d" >&2
+      exit 1
+    fi
+  else
+    mkdir -m 700 -- "$d"
+  fi
+done
+# New = agent_root holds only "agent", and agent is empty. A failed listing
+# counts as not new.
+profile_is_new() {
+  local entries
+  entries="$(ls -A -- "$agent_root")" || return 1
+  [[ "$entries" == agent ]] || return 1
+  entries="$(ls -A -- "$agent_dir")" || return 1
+  [[ -z "$entries" ]]
+}
+if [[ ! -f "$agent_dir/settings.json" ]]; then
+  if ! profile_is_new; then
+    # Not new: a sandboxed pi may have written here. Do not run pi on it outside.
+    cat >&2 <<EOF
+pi-sandbox: $agent_dir/settings.json is missing, and $agent_root is not new and empty
+(or it could not be listed).
+A sandboxed pi may have written to it. Do NOT run pi on it outside the sandbox.
+Move it aside (mv $agent_root $agent_root.old-\$(date +%s)) and start pi-sandbox
+again to get the setup steps for a new profile.
+EOF
+    exit 1
+  fi
+  cat >&2 <<EOF
+pi-sandbox: the sandbox profile is new and not set up: $agent_dir/settings.json is missing.
+Run these OUTSIDE the sandbox, now, while the profile is new:
+  cp ~/.pi/agent/settings.json ~/.pi/agent/models.json $agent_dir/
+  pi --agent-dir $agent_dir install <source>    # each package from 'pi list'
+Then, INSIDE the sandbox: pi-sandbox --list-models radius   (and log in there)
+EOF
+  exit 1
 fi
 
 extra_rules=""
@@ -59,13 +176,14 @@ fi
 
 # Credential locations (relative to $HOME) that pi may not read or write.
 # Seatbelt uses the last matching rule, so these deny rules come after
-# "(allow default)". Add more (blocked for reads and writes) with PI_SANDBOX_DENY_PATHS="rel/path:rel/path".
+# "(allow default)" and the write allows.
 deny_rel=(
   .ssh .gnupg .aws .azure .okta .kube .docker .netrc .vault-token
   .terraform.d .terraformrc
   .config/gh .config/gcloud .config/op .config/github-copilot
   .local/share/atuin
   .claude.json .claude/.credentials.json .claude/ssh
+  .pi/agent/auth.json
   Library/Keychains Library/Cookies
 )
 if [[ -n "${PI_SANDBOX_DENY_PATHS:-}" ]]; then
@@ -78,13 +196,27 @@ if [[ -n "${PI_SANDBOX_DENY_PATHS:-}" ]]; then
     deny_rel+=("$rel")
   done
 fi
+# Deny each path as written and, if it differs, at its resolved location:
+# Seatbelt checks the resolved path, so a rule on a symlink alone does not hold.
 deny_rules=""
+j=0
+add_deny() { # add_deny <kind> <absolute path>; kind is "file-read* file-write*" or "file-write*"
+  params+=(-D "DENY_$j=$2")
+  deny_rules+="(deny $1 (subpath (param \"DENY_$j\")))"$'\n'
+  j=$((j + 1))
+}
 for rel in "${deny_rel[@]}"; do
-  # Escape backslash and double quote for the profile string.
-  esc="${rel//\\/\\\\}"
-  esc="${esc//\"/\\\"}"
-  deny_rules+="(deny file-read* file-write* (subpath (string-append (param \"HOME_DIR\") \"/$esc\")))"$'\n'
+  path="$home_dir/$rel"
+  add_deny "file-read* file-write*" "$path"
+  if real="$(resolve_path "$path")" && [[ "$real" != "$path" ]]; then
+    add_deny "file-read* file-write*" "$real"
+  fi
 done
+# Normal pi state is read-only, even if the workdir or an extra dir covers it.
+add_deny "file-write*" "$home_dir/.pi"
+if real="$(resolve_path "$home_dir/.pi")" && [[ "$real" != "$home_dir/.pi" ]]; then
+  add_deny "file-write*" "$real"
+fi
 
 profile='(version 1)
 (allow default)
@@ -95,13 +227,16 @@ profile='(version 1)
   (subpath "/private/tmp")
   (subpath "/private/var/folders")
   (subpath "/dev")
-  (subpath (string-append (param "HOME_DIR") "/.pi"))
+  (subpath (param "AGENT_ROOT"))
 '"$extra_rules"')
 '"$deny_rules"
 
-exec sandbox-exec \
+# Set the agent dir in the environment too: pi reads it at start, before the flag.
+exec /usr/bin/env -u PI_CODING_AGENT_SESSION_DIR \
+  PATH="$caller_path" PI_CODING_AGENT_DIR="$agent_dir" \
+  /usr/bin/sandbox-exec \
   -D "WORKDIR=$workdir" \
-  -D "HOME_DIR=$home_dir" \
+  -D "AGENT_ROOT=$agent_root" \
   ${params[@]+"${params[@]}"} \
   -p "$profile" \
-  pi --tools +codemode --model radius/team-lite "$@"
+  pi --agent-dir "$agent_dir" --tools +codemode --model radius/team-lite "$@"
