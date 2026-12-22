@@ -10,6 +10,7 @@ Resolve all bundled script paths (`scripts/rex_pi.py`, `scripts/rex_readiness.py
 
 - For role defaults, builder routing, judge escalation/de-escalation, worker prompts, and isolated workspace recipes, read [`references/roster-and-routing.md`](references/roster-and-routing.md).
 - For script flags, exit codes, and manual Claude Code pane handoffs, read [`references/tools.md`](references/tools.md).
+- To record slices, claims and evidence, read [`references/tasks.md`](references/tasks.md) (`scripts/tasks.py`).
 
 ## Orchestration loop
 
@@ -27,7 +28,9 @@ When `REX_TEAM_MODE=vm-lead` is set, you (the lead) run inside `agent-sandbox` a
 
 Choose the roles you need (`finder`, `builder`, `judge`) and the builder/judge tier from [`references/roster-and-routing.md`](references/roster-and-routing.md). Enforce **one writer per workspace**: put every concurrent builder in its own isolated workspace (`jj workspace` or `git worktree`).
 
-**Done when:** every planned writer has a dedicated workspace path and an explicit `model` and `thinking` tier.
+`add` each slice to the task store, then `claim --id ID` it before you dispatch it.
+
+**Done when:** every planned writer has a claimed task, a dedicated workspace path and an explicit `model` and `thinking` tier.
 
 ### 2. Launch or reset panes with verified settings
 
@@ -39,7 +42,7 @@ Choose the roles you need (`finder`, `builder`, `judge`) and the builder/judge t
 
 ### 3. Prepare a fresh result path and dispatch one slice
 
-Run `scripts/worker_result.py prepare --slice <name> --workspace <abs-path>` to create a fresh private `result_path` outside the workspace. Send the worker one bounded task via `rex send` + `rex send-key enter` that states:
+Run `scripts/worker_result.py prepare --slice <name> --workspace <abs-path>` to create a fresh private `result_path` outside the workspace. Record it with `scripts/tasks.py attach`. Send the worker one bounded task via `rex send` + `rex send-key enter` that states:
 
 1. `You are a subagent. Don't run memo.`
 2. The exact workspace, slice scope, and stop boundary ("stop for lead review before the next slice").
@@ -69,6 +72,6 @@ Apply the review routing rules in [`references/roster-and-routing.md`](reference
 
 ### 6. Commit, clean up, and prepare the next slice
 
-Integrate verified changes into the target bookmark or branch (keeping any megamerge empty), update ticket state and `memo` yourself, and reset idle Pi panes with `scripts/rex_readiness.py` before their next slice.
+Integrate verified changes into the target bookmark or branch (keeping any megamerge empty), mark the task `done` with evidence, update the GitHub issue at milestones, record lessons in `memo`, and reset idle Pi panes with `scripts/rex_readiness.py` before their next slice.
 
 **Done when:** the working copy is clean, ticket state reflects verified evidence, and idle panes are verified at their assigned tiers.
