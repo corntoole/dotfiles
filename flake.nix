@@ -17,9 +17,16 @@
       url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs-sandbox";
     };
+    # These two move fast and can be updated alone with `nix flake update nixpkgs-fast llm-agents`.
+    # The numtide binary cache is not used on purpose (user decision), so some tools can build locally.
+    nixpkgs-fast.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    llm-agents = {
+      url = "github:numtide/llm-agents.nix";
+      inputs.nixpkgs.follows = "nixpkgs-fast";
+    };
   };
 
-  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex }:
+  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex, nixpkgs-fast, llm-agents }:
   let
     configuration = { ... }: {
       # Necessary for using flakes on this system.
@@ -41,9 +48,11 @@
     };
     homeconfig = import ./nix_modules/home/home.nix;
     nixosVmHostname = "nixos-vm";
+    fastOverlay = import ./nix_modules/overlays/fast.nix { inherit nixpkgs-fast llm-agents; };
     globalModulesMacosArm = {
       # The platform the configuration will be used on.
       nixpkgs.hostPlatform = "aarch64-darwin";
+      nixpkgs.overlays = [ fastOverlay ];
       security.pam.services.sudo_local.touchIdAuth = true;
     };
     globalModulesLinuxAarch64 = {

@@ -1,4 +1,7 @@
-# Tools for the work Mac only; agent tools other than claude-code need the user's approval here.
-{ ... }: {
-  environment.systemPackages = [ ];
+# Tools for the work Mac only; the user approved copilot, agy and gemini for this Mac on 2026-12-23; other agent tools need the user's approval.
+{ pkgs, ... }: {
+  environment.systemPackages = [
+    pkgs.fast.copilot-cli
+    pkgs.fast.gemini-cli
+  ];
 }

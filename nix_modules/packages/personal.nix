@@ -1,4 +1,6 @@
 # Tools for the personal Mac only.
-{ ... }: {
-  environment.systemPackages = [ ];
+{ pkgs, ... }: {
+  environment.systemPackages = [
+    pkgs.fast.pi
+  ];
 }
