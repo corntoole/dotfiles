@@ -8,7 +8,7 @@ Personal macOS dotfiles combining declarative Nix configuration (nix-darwin + ho
 # Apply full system + user config (preferred)
 darwin-rebuild switch --flake .#<hostname>
 
-# Hosts: aus-2226-ml (x86_64), hyperlight (aarch64), krakoa (aarch64)
+# Hosts: hyperlight (aarch64), krakoa (aarch64)
 
 # Classic rsync install (fallback, no Nix required)
 ./bootstrap.sh --force

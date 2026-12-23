@@ -4,7 +4,7 @@
 #
 # Handles common Nix flake friction points:
 #  1. Untracked Git files ignored by Nix flakes (warns / stages with git add -N)
-#  2. Hostname auto-detection (krakoa, hyperlight, aus-2226-ml, nixos-vm)
+#  2. Hostname auto-detection (krakoa, hyperlight, nixos-vm)
 #  3. Missing tool detection (finds darwin-rebuild in /run/current-system/sw/bin if not in PATH)
 #  4. Pre-flight and post-flight SSH identity checks (prevents "no such identity" warnings)
 #  5. Build-first safety checks before applying system switch
@@ -20,7 +20,7 @@ VERBOSE=false
 AUTO_STAGE=false
 
 # Known hosts defined in flake.nix
-DARWIN_HOSTS=("krakoa" "hyperlight" "aus-2226-ml")
+DARWIN_HOSTS=("krakoa" "hyperlight")
 NIXOS_HOSTS=("nixos-vm")
 
 usage() {

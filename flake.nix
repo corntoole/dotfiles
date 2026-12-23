@@ -2,15 +2,14 @@
   description = "My System Configuration";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.11";
     # Own pin for the agent-sandbox OrbStack machine, so it matches the NixOS
     # release OrbStack installs and updates without touching the other hosts.
     nixpkgs-sandbox.url = "github:NixOS/nixpkgs/nixos-25.11";
-    determinate.url = "https://flakehub.com/f/DeterminateSystems/determinate/0.1";
-    nix-darwin.url = "github:LnL7/nix-darwin/master";
+    nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
     nix-darwin.inputs.nixpkgs.follows = "nixpkgs";
     home-manager = {
-      url = "github:nix-community/home-manager";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Rex (prebuilt release) for the agent-sandbox login server; lead-in-VM.
@@ -20,7 +19,7 @@
     };
   };
 
-  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, determinate, nix-darwin, home-manager, rex }:
+  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex }:
   let
     configuration = { lib, pkgs, ... }: {
       # List packages installed in system profile. To search by name, run:
@@ -50,9 +49,6 @@
       # Used for backwards compatibility, please read the changelog before changing.
       # $ darwin-rebuild changelog
       system.stateVersion = 5;
-
-      # The platform the configuration will be used on.
-      nixpkgs.hostPlatform = lib.mkDefault "x86_64-darwin";
 
       nix = {
         enable = false;
@@ -175,16 +171,11 @@
     };
     homeconfig = import ./nix_modules/home/home.nix;
     nixosVmHostname = "nixos-vm";
-    globalModulesMacos =  {
-      # The platform the configuration will be used on.
-      nixpkgs.hostPlatform = "x86_64-darwin";
-      security.pam.services.sudo_local.touchIdAuth = true;
-    };
     globalModulesMacosArm = {
       # The platform the configuration will be used on.
       nixpkgs.hostPlatform = "aarch64-darwin";
       security.pam.services.sudo_local.touchIdAuth = true;
-      homebrew.brewPrefix = "/opt/homebrew/bin";
+      homebrew.prefix = "/opt/homebrew";
     };
     globalModulesLinuxAarch64 = {
       # The platform the configuration will be used on.
@@ -194,23 +185,7 @@
   {
     darwinConfigurations = {
       # Build darwin flake using:
-      # $ darwin-rebuild build --flake .#aus-2226-ml
-      "aus-2226-ml" = nix-darwin.lib.darwinSystem {
-        modules = [
-          # determinate.darwinModules.default
-          configuration
-          ( globalModulesMacos // ( import ./nix_modules/hosts/aus-2226-ml/configuration.nix ) )
-          home-manager.darwinModules.home-manager {
-            home-manager.useGlobalPkgs = true;
-            home-manager.useUserPackages = true;
-            home-manager.verbose = true;
-            home-manager.users.ctoole = homeconfig;
-            home-manager.backupFileExtension = "backup";
-          }
-        ];
-      };
-      # Build darwin flake using:
-      # $ darwin-rebuild build --flake .#krakoa
+      # $ darwin-rebuild build --flake .#hyperlight
       "hyperlight" = nix-darwin.lib.darwinSystem {
         modules = [
           configuration

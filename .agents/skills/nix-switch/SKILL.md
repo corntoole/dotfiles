@@ -17,7 +17,7 @@ Before triggering a rebuild, confirm the target environment:
 
 1. **Identify the host**:
    Check `hostname -s`. Flake hosts are:
-   - macOS: `krakoa`, `hyperlight`, `aus-2226-ml`
+   - macOS: `krakoa`, `hyperlight`
    - Linux: `nixos-vm`
 2. **Audit untracked files**:
    Nix flakes ignore files not tracked by Git. Run:

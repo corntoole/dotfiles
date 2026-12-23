@@ -13,7 +13,7 @@ This repository contains personal dotfiles for macOS and Nix environments, forke
 
 ## Key Files & Directories
 
-- `flake.nix`: Entry point for Nix configurations. Defines hosts: `aus-2226-ml`, `hyperlight`, `krakoa`.
+- `flake.nix`: Entry point for Nix configurations. Defines hosts: `hyperlight`, `krakoa`.
 - `nix_modules/`:
     - `home/home.nix`: User-level configuration via Home-Manager, linking root dotfiles to the home directory.
     - `hosts/`: Host-specific Nix configurations.
@@ -28,7 +28,7 @@ This repository contains personal dotfiles for macOS and Nix environments, forke
 ### Nix-based Configuration (Recommended)
 To apply the declarative system and user configuration:
 ```bash
-# Replace <hostname> with one of: aus-2226-ml, hyperlight, krakoa
+# Replace <hostname> with one of: hyperlight, krakoa
 darwin-rebuild switch --flake .#<hostname>
 ```
 
