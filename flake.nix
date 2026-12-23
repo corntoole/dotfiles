@@ -21,22 +21,7 @@
 
   outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex }:
   let
-    configuration = { lib, pkgs, ... }: {
-      # List packages installed in system profile. To search by name, run:
-      # $ nix-env -qaP | grep wget
-      environment.systemPackages =
-        [ pkgs.neovim
-          pkgs.nixd
-          pkgs.tree
-          pkgs.starship
-          pkgs.bat
-          pkgs.eza
-          pkgs.fzf
-          pkgs.jujutsu
-          pkgs.ripgrep
-          pkgs.zoxide
-        ];
-
+    configuration = { ... }: {
       # Necessary for using flakes on this system.
       nix.settings.experimental-features = "nix-command flakes";
 
@@ -53,121 +38,6 @@
       nix = {
         enable = false;
       };
-
-      homebrew = {
-        enable = false;
-
-        taps = [
-          "bufbuild/buf"
-          "homebrew/bundle"
-          "homebrew/services"
-          "jesseduffield/lazydocker"
-          #"jorgelbg/tap"
-          #"txn2/tap"
-          #"withgraphite/tap"
-        ];
-
-        brews = [
-          "asciinema"
-          #"atuin", restart_service: :changed
-          "atuin"
-          "autojump"
-          #"bash"
-          #"bash-completion@2"
-          #"bat"
-          "cargo-binstall"
-          "cfssl"
-          #"cmake"
-          #"coreutils"
-          "difftastic"
-          "fd"
-          "fzf"
-          "gawk"
-          "gh"
-          #"git"
-          "git-branchless"
-          #"gitui"
-          #"glow"
-          "gnutls"
-          "gnupg"
-          #"go"
-          #"golangci-lint"
-          #"grpc"
-          #"helix"
-          #"htop"
-          #"httpie", link: false
-          "hub"
-          "jless"
-          "jq"
-          "k9s"
-          "kubectx"
-          "kustomize"
-          "lazygit"
-          #"llvm@17"
-          #"make"
-          "mas"
-          #"node"
-          #"mongosh"
-          #"tree-sitter"
-          #"neovim"
-          "pinentry-mac"
-          #"protoc-gen-go"
-          #"protoc-gen-go-grpc"
-          "ripgrep"
-          "rust"
-          #"stgit"
-          #"tree"
-          #"wget"
-          #"yarn"
-          #"yq"
-          "zellij"
-          #"bradleyjkemp/formulae/grpc-tools"
-          "bufbuild/buf/buf"
-          #"grpcmd/tap/grpcmd"
-          "jesseduffield/lazydocker/lazydocker"
-          # "jorgelbg/tap/pinentry-touchid"
-          #"withgraphite/tap/graphite"
-          "neurosnap/tap/zmx"
-        ];
-
-        casks = [
-          "1password"
-          "1password-cli"
-          "alfred"
-          "arc"
-          "caffeine"
-          #"font-hack-nerd-font"
-          #"font-monaspace"
-          # "gpg-suite-pinentry"
-          "httpie"
-          "jetbrains-toolbox"
-          "kitty"
-          #"libreoffice"
-          "licecap"
-          "logi-options+"
-          "logseq"
-          "mongodb-compass"
-          "orbstack"
-          #"rancher"
-          "rectangle"
-          "viscosity"
-          "warp"
-          "zed"
-          "zoom"
-        ];
-
-        masApps = {
-         "1Password for Safari" = 1569813296;
-         "Boop" = 1518425043;
-         "Bumpr" = 1166066070;
-         "Dato" = 1470584107;
-         "Pastebot" = 1179623856;
-         #"Session Pal" = 1515213004;
-         "Slack" = 803453959;
-         "Soulver 3" = 1508732804;
-         "Vinegar" = 1591303229;
-        };
-      };
     };
     homeconfig = import ./nix_modules/home/home.nix;
     nixosVmHostname = "nixos-vm";
@@ -175,7 +45,6 @@
       # The platform the configuration will be used on.
       nixpkgs.hostPlatform = "aarch64-darwin";
       security.pam.services.sudo_local.touchIdAuth = true;
-      homebrew.prefix = "/opt/homebrew";
     };
     globalModulesLinuxAarch64 = {
       # The platform the configuration will be used on.
@@ -189,6 +58,9 @@
       "hyperlight" = nix-darwin.lib.darwinSystem {
         modules = [
           configuration
+          ./nix_modules/packages/common.nix
+          ./nix_modules/packages/work.nix
+          ./nix_modules/darwin/homebrew.nix
           ( globalModulesMacosArm // ( import ./nix_modules/hosts/hyperlight/configuration.nix ) )
           home-manager.darwinModules.home-manager {
             home-manager.useGlobalPkgs = true;
@@ -204,6 +76,9 @@
       "krakoa" = nix-darwin.lib.darwinSystem {
         modules = [
           configuration
+          ./nix_modules/packages/common.nix
+          ./nix_modules/packages/personal.nix
+          ./nix_modules/darwin/homebrew.nix
           ( globalModulesMacosArm // ( import ./nix_modules/hosts/krakoa/configuration.nix ) )
           home-manager.darwinModules.home-manager {
             # users.users.corntoole.home = /Users/corntoole;
