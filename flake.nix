@@ -102,7 +102,7 @@
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
             home-manager.verbose = true;
-            home-manager.users.corntoole = homeconfig;
+            home-manager.users.corntoole.imports = [ homeconfig ./nix_modules/home/services.nix ];
             home-manager.backupFileExtension = "backup";
           }
         ];

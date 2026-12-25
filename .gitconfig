@@ -221,5 +221,5 @@
 [include]
   path = ~/.gitconfig.monorepo
 [credential "https://forge.smol.ai"]
-	helper = !'/opt/homebrew/Cellar/node/26.13.0_2/bin/node' '/Users/corntoole/.local/share/mise/installs/npm-smolai-forge/0.8.0/node_modules/.mise/@smolai+forge@0.8.0/node_modules/@smolai/forge/dist/cli.js' auth git-credential-helper
+	helper = !/run/current-system/sw/bin/node $HOME/.local/share/mise/installs/npm-smolai-forge/latest/node_modules/@smolai/forge/dist/cli.js auth git-credential-helper
 	useHttpPath = true

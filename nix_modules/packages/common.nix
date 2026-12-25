@@ -13,6 +13,10 @@ in
 {
   environment.pathsToLink = [ "/share/bash-completion" ];
 
+  # Login shells that `chsh` accepts. The Homebrew bash stays in the list until
+  # no account uses it: remove it together with the Homebrew packages.
+  environment.shells = [ pkgs.bashInteractive "/opt/homebrew/bin/bash" ];
+
   environment.systemPackages =
     [ pkgs.neovim
       pkgs.nixd
@@ -85,6 +89,8 @@ in
       pkgs.certbot
       pkgs.testssl
       pkgs.dotenvx
+      pkgs.grpcurl
+      pkgs.grpcui
       # Global defaults for scripts and npx. Projects pin their own in devenv.nix.
       # Rule: the latest LTS version. pkgs.nodejs can be one LTS behind, so name
       # the version; the next LTS is 27 (October 2027). Python has no LTS.
