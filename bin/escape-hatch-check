@@ -1,0 +1,201 @@
+#!/usr/bin/python3 -I
+"""Check escape-hatch entries for expiration and undeclared brew/mise tools."""
+
+import argparse
+import datetime
+import json
+import re
+import subprocess
+import sys
+
+DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+REQUIRED_FIELDS = ("name", "manager", "reason", "added", "expires", "exit")
+VALID_MANAGERS = ("brew", "mise")
+
+
+def parse_date(value, label):
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be a YYYY-MM-DD string")
+    match = DATE_RE.match(value)
+    if not match:
+        raise ValueError(f"{label} is not a valid YYYY-MM-DD date: {value!r}")
+    year, month, day = (int(part) for part in match.groups())
+    try:
+        return datetime.date(year, month, day)
+    except ValueError as exc:
+        raise ValueError(f"{label} is not a real calendar date: {value!r}") from exc
+
+
+def load_entries(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"failed to read {path}: {exc}") from exc
+
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        raise ValueError(f"{path}: expected JSON object with 'entries' list")
+
+    validated = []
+    for idx, entry in enumerate(data["entries"]):
+        if not isinstance(entry, dict):
+            raise ValueError(f"{path}: entry[{idx}] must be an object")
+        for field in REQUIRED_FIELDS:
+            val = entry.get(field)
+            if not isinstance(val, str) or val == "":
+                raise ValueError(f"{path}: entry[{idx}].{field} must be a non-empty string")
+        if entry["manager"] not in VALID_MANAGERS:
+            raise ValueError(
+                f"{path}: entry[{idx}].manager must be one of {VALID_MANAGERS}, got {entry['manager']!r}"
+            )
+        if "version" in entry and not isinstance(entry["version"], str):
+            raise ValueError(f"{path}: entry[{idx}].version must be a string")
+
+        parse_date(entry["added"], f"entry[{idx}].added")
+        expires_date = parse_date(entry["expires"], f"entry[{idx}].expires")
+        validated.append((entry, expires_date))
+
+    return validated
+
+
+def run_command(cmd):
+    try:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except FileNotFoundError:
+        return None
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise RuntimeError(f"failed to run {' '.join(cmd)}: {exc}") from exc
+
+
+def scan_brew(declared_names):
+    res = run_command(["brew", "leaves", "--installed-on-request"])
+    if res is None:
+        print("SKIPPED brew: not installed")
+        return []
+    if res.returncode != 0:
+        err = res.stderr.strip() or f"exit code {res.returncode}"
+        raise RuntimeError(f"brew leaves --installed-on-request failed: {err}")
+
+    exact = set(declared_names)
+    short = {name for name in declared_names if "/" not in name}
+
+    undeclared = []
+    for raw_line in res.stdout.splitlines():
+        name = raw_line.strip()
+        if not name:
+            continue
+        if name in exact:
+            continue
+        if "/" in name and name.rsplit("/", 1)[-1] in short:
+            continue
+        undeclared.append(name)
+    return sorted(undeclared)
+
+
+def scan_mise(declared_names):
+    res = run_command(["mise", "ls", "--global", "--json"])
+    if res is None:
+        print("SKIPPED mise: not installed")
+        return []
+    if res.returncode != 0:
+        err = res.stderr.strip() or f"exit code {res.returncode}"
+        raise RuntimeError(f"mise ls --global --json failed: {err}")
+
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"mise ls --global --json returned invalid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError("mise ls --global --json output must be a JSON object")
+
+    declared = set(declared_names)
+    return sorted(name for name in data.keys() if name not in declared)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Check escape-hatch entries for expiration and undeclared tools."
+    )
+    parser.add_argument(
+        "--file",
+        default="/etc/escape-hatch.json",
+        help="Path to escape-hatch.json (default: /etc/escape-hatch.json)",
+    )
+    parser.add_argument(
+        "--today",
+        default=None,
+        help="Override today's date (YYYY-MM-DD)",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit with 1 if any undeclared tools are found",
+    )
+    parser.add_argument(
+        "--no-scan",
+        action="store_true",
+        help="Skip scanning brew and mise for undeclared tools",
+    )
+    args = parser.parse_args()
+
+    try:
+        today = (
+            parse_date(args.today, "--today")
+            if args.today is not None
+            else datetime.date.today()
+        )
+        entries = load_entries(args.file)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    has_expired = False
+    brew_declared = []
+    mise_declared = []
+
+    for entry, expires_date in entries:
+        days_left = (expires_date - today).days
+        if days_left < 0:
+            status = "EXPIRED"
+            has_expired = True
+        elif days_left <= 14:
+            status = "SOON"
+        else:
+            status = "OK"
+
+        print(f"{status} {entry['manager']} {entry['name']} {entry['expires']}: {entry['exit']}")
+
+        if entry["manager"] == "brew":
+            brew_declared.append(entry["name"])
+        else:
+            mise_declared.append(entry["name"])
+
+    has_undeclared = False
+    if not args.no_scan:
+        try:
+            undeclared_brew = scan_brew(brew_declared)
+            undeclared_mise = scan_mise(mise_declared)
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+        for name in undeclared_brew:
+            has_undeclared = True
+            print(f"UNDECLARED brew {name}")
+        for name in undeclared_mise:
+            has_undeclared = True
+            print(f"UNDECLARED mise {name}")
+
+    if has_expired or (args.strict and has_undeclared):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

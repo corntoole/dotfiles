@@ -70,6 +70,7 @@
           ./nix_modules/packages/common.nix
           ./nix_modules/packages/work.nix
           ./nix_modules/darwin/homebrew.nix
+          ./nix_modules/darwin/escape-hatch.nix
           ( globalModulesMacosArm // ( import ./nix_modules/hosts/hyperlight/configuration.nix ) )
           home-manager.darwinModules.home-manager {
             home-manager.useGlobalPkgs = true;
@@ -88,6 +89,7 @@
           ./nix_modules/packages/common.nix
           ./nix_modules/packages/personal.nix
           ./nix_modules/darwin/homebrew.nix
+          ./nix_modules/darwin/escape-hatch.nix
           ( globalModulesMacosArm // ( import ./nix_modules/hosts/krakoa/configuration.nix ) )
           home-manager.darwinModules.home-manager {
             # users.users.corntoole.home = /Users/corntoole;
