@@ -22,7 +22,7 @@ darwin-rebuild switch --flake .#<hostname>
 Two layers coexist:
 
 **Nix layer (preferred)** — `flake.nix` is the entry point. It wires together:
-- `configuration` block: system-level packages and Homebrew (brews, casks, MAS apps)
+- `nix_modules/packages/`: global command-line tools; `nix_modules/darwin/homebrew.nix`: casks and MAS apps
 - `nix_modules/home/home.nix`: home-manager config that **symlinks repo dotfiles into `~`**
 - `nix_modules/hosts/<hostname>/configuration.nix`: per-host overrides (username, home path, architecture)
 
@@ -53,9 +53,7 @@ Files under `dot_config/` map to `~/.config/`:
 
 ## Package Management
 
-Prefer adding packages to `flake.nix` over `brew.sh`/`Brewfile`. The `homebrew` block in `flake.nix` manages brews, casks, and MAS apps declaratively and is applied on `darwin-rebuild switch`.
-
-`brew.sh` and `Brewfile` are legacy and partially superseded.
+Add global tools to `nix_modules/packages/`. Do not add Homebrew formulae: see `docs/tools/README.md`.
 
 ## Version Control
 

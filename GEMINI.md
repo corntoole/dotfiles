@@ -19,7 +19,7 @@ This repository contains personal dotfiles for macOS and Nix environments, forke
     - `hosts/`: Host-specific Nix configurations.
 - `bootstrap.sh`: Shell script that uses `rsync` to copy/sync dotfiles to `~`.
 - `.macos`: Script containing a collection of sensible macOS system defaults.
-- `brew.sh` & `Brewfile`: Traditional Homebrew package management (partially superseded by the `homebrew` module in `flake.nix`).
+- `nix_modules/packages/`: Global command-line tools. `nix_modules/darwin/homebrew.nix`: casks, Mac App Store apps, `mas` and `mise`.
 - `.bash_profile`: Main shell initialization script, sourcing other modular files (`.aliases`, `.functions`, etc.).
 - `dot_config/`: Directory for modern application configurations (e.g., `starship.toml`, `jj/config.toml`).
 
@@ -44,14 +44,8 @@ To set system-wide preferences:
 ./.macos
 ```
 
-### Homebrew (Manual)
-To install packages via the `brew.sh` script:
-```bash
-./brew.sh
-```
-
 ## Development Conventions
 
 - **Modularity:** Shell configurations are split into `.aliases`, `.exports`, `.functions`, and `.extra` (for local overrides).
-- **Nix Integration:** Prefer adding system packages and Homebrew formulae to `flake.nix` for declarative management.
+- **Nix Integration:** Add global tools to `nix_modules/packages/`, not to Homebrew. See `docs/tools/README.md`.
 - **Dotfile Linking:** `home-manager` is used to symlink dotfiles from this repository to the home directory as defined in `nix_modules/home/home.nix`.
