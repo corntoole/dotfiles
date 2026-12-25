@@ -237,13 +237,13 @@ CMD=()
 if [[ "$IS_DARWIN" == true ]]; then
   case "$ACTION" in
     switch)
-      CMD=("$REBUILD_BIN" "switch" "--flake" ".#${TARGET_HOST}")
+      CMD=("sudo" "$REBUILD_BIN" "switch" "--flake" ".#${TARGET_HOST}")
       ;;
     build)
       CMD=("$REBUILD_BIN" "build" "--flake" ".#${TARGET_HOST}")
       ;;
     check)
-      CMD=("$REBUILD_BIN" "check" "--flake" ".#${TARGET_HOST}")
+      CMD=("sudo" "$REBUILD_BIN" "check" "--flake" ".#${TARGET_HOST}")
       ;;
   esac
 else
