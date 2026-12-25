@@ -85,5 +85,10 @@ in
       pkgs.certbot
       pkgs.testssl
       pkgs.dotenvx
+      # Global defaults for scripts and npx. Projects pin their own in devenv.nix.
+      # Rule: the latest LTS version. pkgs.nodejs can be one LTS behind, so name
+      # the version; the next LTS is 27 (October 2027). Python has no LTS.
+      pkgs.nodejs_26
+      pkgs.python3
     ];
 }
