@@ -8,6 +8,10 @@ let
     ln -s ${pkgs.findutils}/bin/xargs "$out/bin/gxargs"
     ln -s ${pkgs.gnumake}/bin/make "$out/bin/gmake"
     ln -s ${pkgs.gawk}/bin/gawk "$out/bin/gawk"
+    # macOS does not have these, so the plain names hide nothing.
+    for c in b2sum base32 basenc factor hostid nproc numfmt pinky ptx shred shuf tac timeout; do
+      ln -s ${pkgs.coreutils}/bin/$c "$out/bin/$c"
+    done
   '';
 in
 {

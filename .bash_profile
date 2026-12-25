@@ -76,6 +76,9 @@ append_to_path ${HOME}/bin
 append_to_path ${HOME}/sw/bin
 append_to_path ${HOME}/.local/bin
 
+# The Rex terminal sets REX_BIN_DIR, but /etc/bashrc resets the PATH.
+[ -n "${REX_BIN_DIR:-}" ] && append_to_path "${REX_BIN_DIR}"
+
 if [ -d "${HOME}/Zing/bin" ]; then
   append_to_path ${HOME}/Zing/bin
   export GOPATH=${HOME}/Zing
