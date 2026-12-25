@@ -1,0 +1,4 @@
+# Same nixpkgs branch as flake.nix. devenv.lock pins the revision.
+inputs:
+  nixpkgs:
+    url: github:NixOS/nixpkgs/nixpkgs-26.11

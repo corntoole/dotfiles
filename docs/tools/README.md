@@ -51,7 +51,7 @@ Choose the list for the tool:
 - `base`: add the package to [nix_modules/packages/common.nix](../../nix_modules/packages/common.nix). For one Mac only, use [nix_modules/packages/personal.nix](../../nix_modules/packages/personal.nix) or [nix_modules/packages/work.nix](../../nix_modules/packages/work.nix).
 - `fast`: for a tool that needs updates often, add the name in [nix_modules/overlays/fast.nix](../../nix_modules/overlays/fast.nix), then use `pkgs.fast.<tool>` in a package list.
 - `ops`: use the same files as `base`, and list the tool in the comment group if there is one.
-- `project`: do not install globally; put it in the project's own devenv. The devenv template is not there yet.
+- `project`: do not install globally; put it in the project's own `devenv.nix`. In a project without one, run `nix flake init -t ~/.dotfiles#devenv`. This repo is an example: `devenv shell` starts the tools, and `devenv test` runs the checks.
 
 Then build, compare, switch, and test:
 

@@ -1,0 +1,4 @@
+# devenv.lock pins the revision. Commit it. Update it with `devenv update`.
+inputs:
+  nixpkgs:
+    url: github:NixOS/nixpkgs/nixpkgs-26.11

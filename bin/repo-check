@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+#
+# repo-check: syntax checks, shellcheck and unit tests of this repo.
+# Run it in the project shell (`devenv test`), which supplies the tools.
+# It changes nothing. All parts run at the same time.
+set -uo pipefail
+export PYTHONDONTWRITEBYTECODE=1
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
+
+# .extra and .functions still have old shellcheck errors, so they get only
+# the syntax check.
+clean=(bin/nix-switch bin/pi-sandbox bin/pi-sandbox-smoke-test bin/repo-check
+  bootstrap.sh .aliases .bash_profile .exports
+  dot_config/claude/claude-lead dot_config/claude/claude-nosandbox
+  dot_config/claude/lead-vm)
+syntax=("${clean[@]}" .extra .functions)
+
+sandbox=nix_modules/hosts/agent-sandbox
+tests=("$sandbox"/test_*.py "$sandbox"/lead-transfer/test_*.py
+  "$sandbox"/lead-skills/rex-team/scripts/tests/test_*.py)
+
+logs="$(mktemp -d "${TMPDIR:-/tmp}/repo-check.XXXXXX")" || exit 2
+trap 'rm -rf "$logs"' EXIT
+names=()
+pids=()
+
+start() { # NAME COMMAND...
+  local name="$1"
+  shift
+  "$@" >"$logs/${#names[@]}" 2>&1 &
+  names+=("$name")
+  pids+=("$!")
+}
+
+check_syntax() {
+  local f rc=0
+  for f in "${syntax[@]}"; do bash -n "$f" || rc=1; done
+  return "$rc"
+}
+
+unit() { cd "$(dirname "$1")" && python3 -m unittest "$(basename "$1" .py)"; }
+
+start "bash syntax" check_syntax
+start "shellcheck" shellcheck -s bash -S error "${clean[@]}"
+for t in "${tests[@]}"; do
+  # These tests need a file system that keeps "New.txt" and "new.txt" apart.
+  if [[ "$OSTYPE" == darwin* && "$t" == */test_s1d.py ]]; then
+    echo "SKIP $(basename "$t" .py) (Linux only)"
+    continue
+  fi
+  start "$(basename "$t" .py)" unit "$t"
+done
+
+failed=0
+for i in "${!pids[@]}"; do
+  if wait "${pids[i]}"; then
+    echo "ok   ${names[i]}"
+  else
+    failed=1
+    echo "FAIL ${names[i]}"
+    sed 's/^/     /' "$logs/$i"
+  fi
+done
+exit "$failed"

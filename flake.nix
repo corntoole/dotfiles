@@ -61,6 +61,12 @@
     };
   in
   {
+    # New project: nix flake init -t ~/.dotfiles#devenv
+    templates.devenv = {
+      path = ./templates/devenv;
+      description = "Project environment with devenv";
+    };
+
     darwinConfigurations = {
       # Build darwin flake using:
       # $ darwin-rebuild build --flake .#hyperlight

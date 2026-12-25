@@ -214,3 +214,8 @@ out
 .svelte-kit
 
 .git/
+
+### devenv ###
+.devenv*
+devenv.local.nix
+devenv.local.yaml
