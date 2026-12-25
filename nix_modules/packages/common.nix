@@ -1,4 +1,18 @@
-{ pkgs, ... }: {
+{ pkgs, ... }:
+let
+  # Plain GNU names would hide the macOS tools.
+  gnu-prefixed = pkgs.runCommand "gnu-prefixed" { } ''
+    mkdir -p "$out/bin"
+    ln -s ${pkgs.gnused}/bin/sed "$out/bin/gsed"
+    ln -s ${pkgs.findutils}/bin/find "$out/bin/gfind"
+    ln -s ${pkgs.findutils}/bin/xargs "$out/bin/gxargs"
+    ln -s ${pkgs.gnumake}/bin/make "$out/bin/gmake"
+    ln -s ${pkgs.gawk}/bin/gawk "$out/bin/gawk"
+  '';
+in
+{
+  environment.pathsToLink = [ "/share/bash-completion" ];
+
   environment.systemPackages =
     [ pkgs.neovim
       pkgs.nixd
@@ -16,5 +30,60 @@
       pkgs.fast.bun
       pkgs.fast.uv
       pkgs.fast.devenv
+      gnu-prefixed
+      pkgs.ack
+      pkgs.asciinema
+      pkgs.atuin
+      pkgs.coreutils-prefixed
+      pkgs.difftastic
+      pkgs.diskus
+      pkgs.fd
+      pkgs.gh
+      pkgs.git
+      pkgs.git-absorb
+      pkgs.git-branchless
+      pkgs.git-lfs
+      pkgs.git-secrets
+      pkgs.gitui
+      pkgs.glow
+      pkgs.gnupg
+      pkgs.helix
+      pkgs.hl-log-viewer
+      pkgs.htop
+      pkgs.httpie
+      pkgs.hunk
+      pkgs.jless
+      pkgs.jq
+      pkgs.jqp
+      pkgs.lazydocker
+      pkgs.lazygit
+      pkgs.lnav
+      pkgs.lynx
+      pkgs.moreutils
+      pkgs.mosh
+      pkgs.p7zip
+      pkgs.pigz
+      pkgs.pinentry_mac
+      pkgs.pv
+      pkgs.rename
+      pkgs.shellcheck
+      pkgs.stgit
+      pkgs.tealdeer
+      pkgs.tmux
+      pkgs.universal-ctags
+      pkgs.vim
+      pkgs.watch
+      pkgs.wget
+      pkgs.yq-go
+      pkgs.yt-dlp
+      pkgs.zellij
+      pkgs.zmx
+      pkgs.step-cli
+      pkgs.otel-cli
+      pkgs.ollama
+      pkgs.qemu
+      pkgs.certbot
+      pkgs.testssl
+      pkgs.dotenvx
     ];
 }

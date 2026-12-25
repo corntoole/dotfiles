@@ -132,9 +132,6 @@ complete -W "NSGlobalDomain" defaults
 # Add `killall` tab completion for common apps
 complete -o "nospace" -W "Contacts Calendar Dock Finder Mail Safari iTunes SystemUIServer Terminal Twitter" killall
 
-#Autojump
-[[ -s $(brew --prefix)/etc/profile.d/autojump.sh ]] && . $(brew --prefix)/etc/profile.d/autojump.sh
-
 # TODO: factor out env var for gcloud SDK root
 # The next line updates PATH for the Google Cloud SDK.
 [[ -f "${HOME}/.local/google-cloud-sdk/path.bash.inc" ]] && . ${HOME}/.local/google-cloud-sdk/path.bash.inc
@@ -162,7 +159,39 @@ export SDKMAN_DIR="$HOME/.sdkman"
 [[ -f ~/.bash-preexec.sh ]] && source ~/.bash-preexec.sh
 eval "$(atuin init bash)"
 
-mise_path=$(which mise)
-if [[ -n ${mise_path} ]]; then
-        eval "$(${mise_path} activate bash)"
+# PATH order on macOS: project environment (devenv) > Nix > mise > Homebrew.
+# Remove the Nix directories before mise starts, and add them in front after it.
+# If they are only moved after mise starts, mise is first again after a `cd`.
+# Not on NixOS: there /run/wrappers/bin must stay before the system directory.
+remove_from_path() {
+  local p=":${PATH}:"
+  while [[ "$p" == *":$1:"* ]]; do
+    p="${p/":$1:"/:}"
+  done
+  p="${p#:}"
+  PATH="${p%:}"
+}
+
+nix_bin_dirs=()
+if [[ "$OSTYPE" == darwin* ]]; then
+  for dir in "/etc/profiles/per-user/${USER:-$(id -un)}/bin" /run/current-system/sw/bin; do
+    [ -d "$dir" ] && nix_bin_dirs+=("$dir")
+  done
 fi
+
+mise_path=$(command -v mise)
+
+for dir in "${nix_bin_dirs[@]}"; do
+  remove_from_path "$dir"
+done
+
+if [[ -n ${mise_path} ]]; then
+  eval "$(${mise_path} activate bash)"
+fi
+
+for ((i = ${#nix_bin_dirs[@]} - 1; i >= 0; i--)); do
+  PATH="${nix_bin_dirs[i]}:${PATH}"
+done
+export PATH
+unset dir i nix_bin_dirs mise_path
+unset -f remove_from_path

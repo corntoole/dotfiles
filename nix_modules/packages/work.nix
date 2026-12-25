@@ -3,5 +3,11 @@
   environment.systemPackages = [
     pkgs.fast.copilot-cli
     pkgs.fast.gemini-cli
+    pkgs.k9s
+    pkgs.kail
+    pkgs.kubectx
+    pkgs.kubefwd
+    pkgs.kustomize
+    pkgs.stern
   ];
 }
