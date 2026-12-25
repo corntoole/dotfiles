@@ -41,7 +41,6 @@ if [ -f '${HOME}/.local/google-cloud-sdk/completion.bash.inc' ]; then . '${HOME}
 #export N_PREFIX=${HOME}/sw
 
 # .aliaes
-alias git="hub"
 alias vim="nvim"
 
 # .functions
