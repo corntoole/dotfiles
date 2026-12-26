@@ -55,7 +55,13 @@ def load_entries(path):
         expires_date = parse_date(entry["expires"], f"entry[{idx}].expires")
         validated.append((entry, expires_date))
 
-    return validated
+    permanent = data.get("permanentBrews", [])
+    if not isinstance(permanent, list) or not all(
+        isinstance(name, str) and name for name in permanent
+    ):
+        raise ValueError(f"{path}: permanentBrews must be a list of non-empty strings")
+
+    return validated, permanent
 
 
 def run_command(cmd):
@@ -150,13 +156,13 @@ def main():
             if args.today is not None
             else datetime.date.today()
         )
-        entries = load_entries(args.file)
+        entries, permanent_brews = load_entries(args.file)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
     has_expired = False
-    brew_declared = []
+    brew_declared = list(permanent_brews)
     mise_declared = []
 
     for entry, expires_date in entries:

@@ -104,6 +104,11 @@ let
   brewEntries = builtins.filter (e: e.manager == "brew") cfg.entries;
   miseEntries = builtins.filter (e: e.manager == "mise") cfg.entries;
 
+  # Formulae that stay without an expiration date: the names in homebrew.brews
+  # that do not come from an entry here.
+  permanentBrews = lib.subtractLists (map (e: e.name) brewEntries)
+    (map (b: b.name) config.homebrew.brews);
+
   entryAssertions = entry:
     let
       label = "${entry.manager} '${entry.name}'";
@@ -162,6 +167,7 @@ in
       {
         "escape-hatch.json".text = builtins.toJSON {
           entries = map serializeEntry cfg.entries;
+          inherit permanentBrews;
         };
       }
       (lib.mkIf (miseEntries != [ ]) {

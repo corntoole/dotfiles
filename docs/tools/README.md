@@ -28,7 +28,7 @@ A trial lasts at most 30 days. Try a tool without installation:
 - Run `nix run nixpkgs#<tool>`, or open a shell with `nix shell nixpkgs#<tool>`.
 - For a tool from this flake's pinned fast input, run `nix shell --inputs-from . nixpkgs-fast#<tool>` in the repo folder.
 - For an agent CLI, run `nix run --inputs-from . llm-agents#<tool>`. If Nix asks to use an extra binary cache, answer no. This repo does not use that cache on purpose.
-- If no Nix package exists, add an entry in `escapeHatch.entries` in [nix_modules/darwin/escape-hatch.nix](../../nix_modules/darwin/escape-hatch.nix) for at most 90 days. A `brew` entry installs nothing while `homebrew.enable` is false in [nix_modules/darwin/homebrew.nix](../../nix_modules/darwin/homebrew.nix). A `mise` entry needs `mise install` after a switch.
+- If no Nix package exists, add an entry in `escapeHatch.entries` in [nix_modules/darwin/escape-hatch.nix](../../nix_modules/darwin/escape-hatch.nix) for at most 90 days. A `brew` entry installs nothing while `homebrew.enable` is false in [nix_modules/darwin/homebrew.nix](../../nix_modules/darwin/homebrew.nix). A `mise` entry needs `mise install` after a switch. The formulae in `homebrew.brews` of that file (`mas`, `mise`) are permanent: they have no expiration date, and `escape-hatch-check` accepts them.
 
 Do not install a trial tool with a package manager directly. Give a trial tool no work credentials and no secrets until the checks in section 4 are done.
 
