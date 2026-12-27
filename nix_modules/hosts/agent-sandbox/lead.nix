@@ -461,6 +461,7 @@ in
     allowManagedPermissionRulesOnly = true;
     strictKnownMarketplaces = [ ];
     disableSideloadFlags = true;
+    disableDeepLinkRegistration = "disable";
     # No auto memory for any Claude in the VM (review C7 M1). The env key
     # covers a Claude that did not get claudeEnv.
     autoMemoryEnabled = false;

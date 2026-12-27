@@ -8,8 +8,8 @@
 
 let
   pins = {
-    "@anthropic-ai/claude-code" = "2.1.345";
-    "@earendil-works/pi-coding-agent" = "1.9.1";
+    "@anthropic-ai/claude-code" = "2.1.352";
+    "@earendil-works/pi-coding-agent" = "1.12.0";
   };
 
   pkgLines = pkgs.lib.concatStringsSep "\n"
