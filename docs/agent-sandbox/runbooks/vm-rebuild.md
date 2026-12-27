@@ -1,19 +1,21 @@
 # Runbook: rebuild the agent-sandbox VM
 
-Status: followed on the Mac on 2026-12-26 (steps 1-6). Rollback not tested.
+Status: not followed yet. The user did the steps by hand on 2026-12-26.
+Rollback not tested.
 
 Related: [plan section 10.21, item D2](../plan.md).
 
 ## 1. Purpose and scope
 
 This runbook rebuilds the NixOS host `agent-sandbox` from a reviewed commit of
-the dotfiles repo. The user runs the steps on the Mac and as root in the VM. The
-VM lead does not run it. The steps are build, switch, tool install and check.
+the dotfiles repo. The user runs all steps from a terminal on the Mac. Each VM
+step uses `orb run` as root or as agent. The VM lead does not run this runbook.
 
 ## 2. Before you start
 
 You need a reviewed commit of the dotfiles repo on the Mac. Note the commit
-hash. You need root access in the VM.
+hash. In the commands below, replace COMMIT with this hash. Replace DATE with
+the date in the form YYYY-MM-DD.
 
 ## 3. Procedure
 
@@ -40,63 +42,62 @@ Stop only your own sessions. Do not stop sessions of other users.
 
 WARNING: Never build from `/work`. Agents can write all of `/work`.
 
-1. On the Mac, put the reviewed commit in an archive:
+1. In the dotfiles repo on the Mac, put the reviewed commit in an archive:
 
    ```sh
-   git archive <COMMIT> > /tmp/flake.tar
+   git archive -o /tmp/flake.tar COMMIT
    ```
 
-2. Copy the archive into the VM as root, to `/root/flake.tar`.
-3. Compare the sha256 of the archive on both sides:
+2. Copy the archive into the VM as root:
+
+   ```sh
+   orb run -m agent-sandbox -u root bash -lc 'cat > /root/flake.tar' < /tmp/flake.tar
+   ```
+
+3. Compare the sha256 of the archive on the Mac and in the VM:
 
    ```sh
    shasum -a 256 /tmp/flake.tar
-   ```
-
-   ```sh
-   sha256sum /root/flake.tar
+   orb run -m agent-sandbox -u root bash -lc 'sha256sum /root/flake.tar'
    ```
 
    The two values must be the same. If they differ, stop and copy again.
 
-4. In the VM as root, extract the archive into a new, empty folder.
-   `mkdir` fails if `/root/flake.new` exists. Then examine it and remove it.
+4. Extract the archive into a new, empty folder. `mkdir` fails if
+   `/root/flake.new` exists. If it fails, examine that folder and remove it.
 
    ```sh
-   mkdir /root/flake.new
-   tar -xf /root/flake.tar -C /root/flake.new
+   orb run -m agent-sandbox -u root bash -lc 'mkdir /root/flake.new && tar -xf /root/flake.tar -C /root/flake.new'
    ```
 
 ### Step 3: Build
 
-1. In the VM as root, build the new configuration:
+1. Build the new configuration:
 
    ```sh
-   nixos-rebuild build --flake /root/flake.new#agent-sandbox
+   orb run -m agent-sandbox -u root bash -lc 'nixos-rebuild build --flake /root/flake.new#agent-sandbox'
    ```
 
 2. If the build fails, stop. Do not continue to step 4.
 
 ### Step 4: Swap the flake and switch
 
-1. In the VM as root, move the current flake source:
+1. Move the current flake source to `/root/flake.prev-DATE`:
 
    ```sh
-   mv /root/flake /root/flake.prev-DATE
+   orb run -m agent-sandbox -u root bash -lc 'mv /root/flake /root/flake.prev-DATE'
    ```
-
-   Replace DATE with the date in the form YYYY-MM-DD.
 
 2. Move the new source into its place:
 
    ```sh
-   mv /root/flake.new /root/flake
+   orb run -m agent-sandbox -u root bash -lc 'mv /root/flake.new /root/flake'
    ```
 
 3. Switch to the new configuration:
 
    ```sh
-   nixos-rebuild switch --flake /root/flake#agent-sandbox
+   orb run -m agent-sandbox -u root bash -lc 'nixos-rebuild switch --flake /root/flake#agent-sandbox'
    ```
 
 Note: two dbus errors for user lead during the switch are known. They left no
@@ -104,29 +105,27 @@ failed unit.
 
 ### Step 5: Install the agent CLI pins
 
-Do this step only when the agent CLI pins changed in `agent-tools.nix`.
+Do this step only when the pins in `agent-tools.nix` changed.
 
-1. As root, install the root-owned Claude Code:
-
-   ```sh
-   sandbox-install-claude
-   ```
-
-2. As agent, install the pinned tools:
+1. Install the root-owned Claude Code in `/opt/claude-code`. The lead and the
+   judges use only this Claude Code.
 
    ```sh
-   agent-install-tools
+   orb run -m agent-sandbox -u root bash -lc 'sandbox-install-claude'
    ```
 
-3. If the tools of the lead or the judge changed, run `agent-install-tools` as
-   lead and as judge too.
+2. Install the pinned tools (Claude Code and pi) for agent:
+
+   ```sh
+   orb run -m agent-sandbox -u agent bash -lc 'agent-install-tools'
+   ```
 
 ### Step 6: Check the result
 
-1. As root, confirm that no unit failed:
+1. Make sure that no unit failed. The output shows 0 units.
 
    ```sh
-   systemctl --failed
+   orb run -m agent-sandbox -u root bash -lc 'systemctl --failed'
    ```
 
 2. From a Mac Rex pane, start the VM lead again as root. Never use `-u lead`.
@@ -142,18 +141,17 @@ Do this step only when the agent CLI pins changed in `agent-tools.nix`.
 
 ## 4. Rollback
 
-1. In the VM as root, go back to the previous generation:
+1. Go back to the previous generation:
 
    ```sh
-   nixos-rebuild switch --rollback
+   orb run -m agent-sandbox -u root bash -lc 'nixos-rebuild switch --rollback'
    ```
 
 2. Put the previous flake source back in `/root/flake`. Then the next build
    starts from the source of the running system:
 
    ```sh
-   mv /root/flake /root/flake.bad-DATE
-   mv /root/flake.prev-DATE /root/flake
+   orb run -m agent-sandbox -u root bash -lc 'mv /root/flake /root/flake.bad-DATE && mv /root/flake.prev-DATE /root/flake'
    ```
 
 3. If you did step 5, do step 5 again. The rollback does not change
