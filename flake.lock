@@ -165,11 +165,11 @@
     },
     "private": {
       "locked": {
-        "lastModified": 1798479360,
-        "narHash": "sha256-PR3K9oRhEcVJNxVzNz6a9iHaLUnlBlkFqTzn9XQCy1E=",
+        "lastModified": 1798480802,
+        "narHash": "sha256-vu5gm1HxKkbfAOjw+4CLYaUlC6YBIowf5l5gvB9hvfE=",
         "ref": "refs/heads/main",
-        "rev": "23e007ab531476826803ca5b8784b09757c30dfe",
-        "revCount": 2,
+        "rev": "726e728ef6410fa98daa83d62972b0d9d5d6abe9",
+        "revCount": 3,
         "type": "git",
         "url": "ssh://git@github.com/corntoole/dotfiles-private"
       },
