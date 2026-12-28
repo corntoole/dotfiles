@@ -24,8 +24,9 @@
       url = "github:numtide/llm-agents.nix";
       inputs.nixpkgs.follows = "nixpkgs-fast";
     };
-    # Identity values that are not public. The stub builds with no values.
-    private.url = "path:./private-stub";
+    # Identity values that are not public, from a private repo. Without access,
+    # use: --override-input private path:./private-stub
+    private.url = "git+ssh://git@github.com/corntoole/dotfiles-private";
   };
 
   outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex, nixpkgs-fast, llm-agents, private }:
