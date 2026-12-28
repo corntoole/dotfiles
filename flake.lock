@@ -163,6 +163,17 @@
         "type": "github"
       }
     },
+    "private": {
+      "locked": {
+        "path": "./private-stub",
+        "type": "path"
+      },
+      "original": {
+        "path": "./private-stub",
+        "type": "path"
+      },
+      "parent": []
+    },
     "rex": {
       "inputs": {
         "nixpkgs": [
@@ -188,6 +199,7 @@
         "nixpkgs": "nixpkgs",
         "nixpkgs-fast": "nixpkgs-fast",
         "nixpkgs-sandbox": "nixpkgs-sandbox",
+        "private": "private",
         "rex": "rex"
       }
     },

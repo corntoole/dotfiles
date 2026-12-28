@@ -19,6 +19,8 @@ let
 in
 
 {
+  imports = [ ./private.nix ];
+
   # this is internal compatibility configuration
   # for home-manager, don't change this!
   home.stateVersion = "23.05";

@@ -24,9 +24,11 @@
       url = "github:numtide/llm-agents.nix";
       inputs.nixpkgs.follows = "nixpkgs-fast";
     };
+    # Identity values that are not public. The stub builds with no values.
+    private.url = "path:./private-stub";
   };
 
-  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex, nixpkgs-fast, llm-agents }:
+  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex, nixpkgs-fast, llm-agents, private }:
   let
     configuration = { ... }: {
       # Necessary for using flakes on this system.
@@ -46,7 +48,10 @@
         enable = false;
       };
     };
-    homeconfig = import ./nix_modules/home/home.nix;
+    homeconfig = {
+      imports = [ ./nix_modules/home/home.nix ];
+      inherit (private.values) my;
+    };
     nixosVmHostname = "nixos-vm";
     fastOverlay = import ./nix_modules/overlays/fast.nix { inherit nixpkgs-fast llm-agents; };
     globalModulesMacosArm = {
