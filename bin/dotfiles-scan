@@ -14,6 +14,13 @@ range=(--branches --not --remotes=origin)
 
 gitleaks git --redact --no-banner --log-opts="${range[*]}" "$repo"
 
+# The terms matter only for the public repo. A work fork may contain them.
+url="$(git -C "$repo" remote get-url --push origin 2>/dev/null || true)"
+if [[ ! "$url" =~ github\.com[:/]corntoole/dotfiles(\.git)?/?$ ]]; then
+  echo "dotfiles-scan: origin is not the public repo, private terms not checked."
+  exit 0
+fi
+
 if [[ ! -s "$terms" ]]; then
   echo "dotfiles-scan: no term list at $terms. Switch with the private input first." >&2
   exit 2
