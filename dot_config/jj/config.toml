@@ -26,7 +26,8 @@ git-sign-on-push = "~signed() & mine()"
 'closest_pushable(to)' = 'heads(::to & mutable() & ~description(exact:"") & (~empty() | merges()))'
 
 'user(x)' = 'author(x) | committer(x)'
-'mine()' = 'user(exact:"197863+corntoole@users.noreply.github.com") | user(exact:"ctoole@zenoss.com") | user(exact:"cornelius.toole@virtana.com")'
+# The private flake input adds more addresses in conf.d/50-private.toml.
+'mine()' = 'user(exact:"197863+corntoole@users.noreply.github.com")'
 
 # Private and WIP commits that should never be pushed anywhere. Often part of
 # work-in-progress merge stacks.

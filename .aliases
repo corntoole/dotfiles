@@ -153,5 +153,5 @@ alias reload="exec $SHELL -l"
 # Print each PATH entry on a separate line
 alias path='echo -e ${PATH//:/\\n}'
 alias vim="nvim"
-alias dotfiles.lazy="lazygit -g ~/.cfg -w ~"
+alias dotfiles.lazy="lazygit -p ~/.dotfiles"
 alias dc="docker compose"

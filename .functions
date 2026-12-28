@@ -352,7 +352,7 @@ function epoch_in_millis () {
 }
 
 function dotfiles () {
-   /usr/bin/git --git-dir=/opt/ctoole/dotfiles --work-tree=$HOME $@
+   git -C "$HOME/.dotfiles" "$@"
 }
 
 attach_and_run() {

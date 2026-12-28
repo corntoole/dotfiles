@@ -1,4 +1,3 @@
-/Users/ctoole/.cfg
 
 # Compiled Python files
 *.pyc
@@ -21,7 +20,6 @@ Thumbs.db
 .env.local
 
 
-/Users/ctoole/Zing/src/github.com/zenoss/user-trials-svc/apitests
 **/.idea/*
 
 ### macOS ###

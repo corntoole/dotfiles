@@ -9,9 +9,7 @@ let
   exports =
     lib.optionals (cfg.goPrivate != [ ]) (map
       (name: "export ${name}=${lib.escapeShellArg (lib.concatStringsSep "," cfg.goPrivate)}")
-      [ "GOPRIVATE" "GONOPROXY" "GONOSUMDB" ])
-    ++ lib.optional (cfg.legacyDotfilesGitDir != null)
-      "export DOTFILES_GIT_DIR=${lib.escapeShellArg cfg.legacyDotfilesGitDir}";
+      [ "GOPRIVATE" "GONOPROXY" "GONOSUMDB" ]);
 in
 {
   options.my = {
@@ -24,11 +22,6 @@ in
       type = lib.types.listOf lib.types.str;
       default = [ ];
       description = "Module path patterns for GOPRIVATE, GONOPROXY and GONOSUMDB.";
-    };
-    legacyDotfilesGitDir = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Git dir for the `dotfiles` shell function.";
     };
   };
 
