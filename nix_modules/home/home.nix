@@ -31,6 +31,7 @@ in
     pkgs.neovim
     pkgs.blesh
     pkgs.shfmt
+    pkgs.gitleaks
     leadTransferMac
   ];
   home.file = {
@@ -71,6 +72,11 @@ in
     # Store copy, not a link into the checkout: a sandboxed pi can write its
     # workdir, and the launcher runs before Seatbelt applies. Edits to
     # bin/pi-sandbox take effect after the next switch.
+    # Store copy for the same reason: `jj push` runs it.
+    ".local/bin/dotfiles-scan" = {
+      source = ../../bin/dotfiles-scan;
+      executable = true;
+    };
     ".local/bin/pi-sandbox" = {
       source = ../../bin/pi-sandbox;
       executable = true;

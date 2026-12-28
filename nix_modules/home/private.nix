@@ -23,6 +23,11 @@ in
       default = [ ];
       description = "Module path patterns for GOPRIVATE, GONOPROXY and GONOSUMDB.";
     };
+    scanTerms = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Words that dotfiles-scan must not find in a new commit.";
+    };
   };
 
   config.home.file = lib.mkMerge [
@@ -31,6 +36,9 @@ in
         [revset-aliases]
         'mine()' = ${builtins.toJSON mine}
       '';
+    })
+    (lib.mkIf (cfg.scanTerms != [ ]) {
+      ".private_scan_terms".text = lib.concatStringsSep "\n" cfg.scanTerms + "\n";
     })
     (lib.mkIf (exports != [ ]) {
       ".private_exports".text = lib.concatStringsSep "\n" exports + "\n";

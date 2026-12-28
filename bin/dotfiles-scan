@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+#
+# dotfiles-scan: check the commits that are not on origin yet, before a push.
+# 1. gitleaks: secrets.
+# 2. Private terms (employer names and similar) from ~/.private_scan_terms,
+#    which the private flake input writes. The terms are not in this repo.
+# Usage: dotfiles-scan [REPO]
+set -euo pipefail
+
+repo="${1:-$HOME/.dotfiles}"
+terms="${DOTFILES_SCAN_TERMS:-$HOME/.private_scan_terms}"
+range=(--branches --not --remotes=origin)
+# origin only: a commit on another remote is not yet public on GitHub.
+
+gitleaks git --redact --no-banner --log-opts="${range[*]}" "$repo"
+
+if [[ ! -s "$terms" ]]; then
+  echo "dotfiles-scan: no term list at $terms. Switch with the private input first." >&2
+  exit 2
+fi
+
+found=0
+commits="$(git -C "$repo" rev-list "${range[@]}")"
+for c in $commits; do
+  # Author, committer, message and added lines. Removed lines can have a term.
+  text="$(git -C "$repo" show --no-color --unified=0 --format='%ae%n%ce%n%B' "$c")"
+  added="$(grep -v '^-' <<<"$text" || true)"
+  if grep -qiwF -f "$terms" <<<"$added"; then
+    echo "dotfiles-scan: private term in commit $c" >&2
+    found=1
+  fi
+done
+exit "$found"

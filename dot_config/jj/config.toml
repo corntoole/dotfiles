@@ -146,6 +146,12 @@ push = [
 tuggable="$(jj log -r 'closest_bookmark(@)..closest_pushable(@)' -T '"n"' --no-graph)"
 [[ -n "$tuggable" ]] && jj tug
 pushable="$(jj log -r 'remote_bookmarks(remote=origin)..@' -T 'bookmarks' --no-graph)"
+# The dotfiles repo is public: scan it first. Only this repo, and the script
+# is the installed copy, so no repo can supply code that runs on push.
+root="$(jj root)"
+if [[ -d "$HOME/.dotfiles" && "$(cd "$root" && pwd -P)" == "$(cd "$HOME/.dotfiles" && pwd -P)" ]]; then
+  "$HOME/.local/bin/dotfiles-scan" "$root" || exit 1
+fi
 [[ -n "$pushable" ]] && jj git push || echo "Nothing to push."
 closest="$(jj log -r 'closest_bookmark(@)' -n 1 -T 'bookmarks' --no-graph | cut -d ' ' -f 1)"
 closest="${closest%\\*}"
