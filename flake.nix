@@ -137,6 +137,8 @@
       # Isolated OrbStack sandbox (no home-manager, no personal keys).
       "agent-sandbox" = nixpkgs-sandbox.lib.nixosSystem {
         system = "aarch64-linux";
+        # devenv only: 25.11 has 1.x, which cannot use the lock files of 2.x.
+        specialArgs.devenvRev = nixpkgs.rev;
         modules = [
           globalModulesLinuxAarch64
           rex.nixosModules.default

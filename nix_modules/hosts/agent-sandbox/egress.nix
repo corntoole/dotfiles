@@ -19,6 +19,11 @@ let
     "github.com"
     "codeload.github.com"
     "objects.githubusercontent.com"
+    # GitHub release downloads redirect here.
+    "release-assets.githubusercontent.com"
+    # Nix binary cache, for the agent's own store (nix --store). The daemon
+    # stays root-only (configuration.nix).
+    "cache.nixos.org"
     "forge.smol.ai"
   ];
   # Claude Code API and login only. No git hosts: code leaves as signed bundles.

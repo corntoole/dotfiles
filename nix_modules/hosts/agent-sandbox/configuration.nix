@@ -4,7 +4,7 @@
 #   Mount ONLY ~/agent-work/vm: VM uid 501 equals the Mac user, so anything
 #   mounted is writable by agents. Build from a copy pushed to /root/flake.
 # lead.nix adds user `lead` (uid 1001) and the Rex login server (plan s10).
-{ config, lib, pkgs, modulesPath, ... }:
+{ config, lib, pkgs, modulesPath, devenvRev, ... }:
 
 let
   # nixos-25.11 has CUE 0.15.1; the gpas-spec schema needs 0.17. This is the
@@ -46,6 +46,12 @@ in
     # is to give repo-specific tools with devenv.sh.
     (python3.withPackages (ps: [ ps.jsonschema ]))
     cueRelease
+    # devenv must run from the agent's own store (NIX_REMOTE above): an
+    # installed devenv cannot execute what it builds there. `nix shell` maps
+    # that store to /nix/store.
+    (writeShellScriptBin "devenv" ''
+      exec nix shell github:NixOS/nixpkgs/${devenvRev}#devenv -c devenv "$@"
+    '')
     nodejs_22
     gnumake
     tree
@@ -55,6 +61,8 @@ in
   environment.extraInit = ''
     if [ "$(id -u)" = 501 ]; then
       export NPM_CONFIG_PREFIX=/home/agent/.npm-global
+      # Own Nix store: the daemon refuses agent (allowed-users below).
+      export NIX_REMOTE=/home/agent/nix-store
       export PATH="/home/agent/.npm-global/bin:$PATH"
       export http_proxy=http://127.0.0.1:3128 https_proxy=http://127.0.0.1:3128
       export HTTP_PROXY=http://127.0.0.1:3128 HTTPS_PROXY=http://127.0.0.1:3128
