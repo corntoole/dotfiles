@@ -28,7 +28,8 @@ Why:
 - **Reads:** all of `~` is denied, then these are allowed again: `~/lead-work`,
   `~/agent-work`, `~/Projects`, `~/.optmem`, `~/.local/state/rex-team`, tool dirs
   on PATH, `~/.config/jj`, `~/.gitconfig`, `~/.cache/nix`, and Claude's shell
-  snapshot dirs. `.env` files under the work roots stay denied.
+  snapshot dirs. `~/.dotfiles` is allowed because the Nix link to `lead-plugin`
+  goes through it; it is a link to `~/Projects/Git/dotfiles`, already allowed. `.env` files under the work roots stay denied.
 - **Writes:** the cwd, `~/lead-work`, `~/agent-work`, `~/.optmem/memory`,
   `~/.local/state/rex-team`, the temp dirs, and for the dotfiles, skills and atelier
   repos only the jj op/index/object stores and git `objects`, `refs`, `logs`,
@@ -49,7 +50,8 @@ Why:
 
 `rex`, the three rex-team launch scripts (`rex_pi.py`, `rex_readiness.py`,
 `rex_claude.py`: their `--pi`, `--rex`, `--claude`, `--prompt-file` flags run or
-read anything) and `lead-vm` run outside the sandbox. Each call still needs your
+read anything) and `lead-vm` run outside the sandbox. The scripts match only as
+`python3 -s -E <path>`, the form that the skill gives. Each call still needs your
 approval or the auto-mode classifier. `rex` and the scripts can run any command
 in any pane. `lead-vm` only runs commands in the `agent-sandbox` VM as `agent`,
 with a working directory under `/work`.

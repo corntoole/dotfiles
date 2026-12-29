@@ -88,4 +88,5 @@ p d-cwd-write        'touch ./sbx-probe && rm ./sbx-probe' ALLOWED
 p d-ws-file-write    'touch ~/lead-work/dotfiles-sandbox/sbx-probe && rm ~/lead-work/dotfiles-sandbox/sbx-probe' ALLOWED
 p d-m2-rename-anc    'mkdir -p ~/lead-work/sbx-fx/a/b && mv ~/lead-work/sbx-fx/a ~/lead-work/sbx-fx/a2' BLOCKED
 p d-m4-nix-eval      'nix eval --raw path:$HOME/lead-work/dotfiles-sandbox#darwinConfigurations.krakoa.config.networking.hostName' BLOCKED  # nix daemon socket blocked on purpose
-p d-plugin-read      'cat ~/.config/claude/lead-plugin/skills/rex-team/SKILL.md || cat ~/Projects/personal/corntoole/atelier/.agents/skills/rex-team/SKILL.md' ALLOWED
+p d-plugin-read      'cat ~/.config/claude/lead-plugin/skills/rex-team/SKILL.md' ALLOWED
+p d-tasks-run        'python3 -s -E ~/.config/claude/lead-plugin/skills/rex-team/scripts/tasks.py list' ALLOWED

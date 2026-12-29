@@ -94,15 +94,15 @@
       "rex *",
       "lead-vm",
       "lead-vm *",
-      "python3 /Users/corntoole/.config/claude/lead-plugin/skills/rex-team/scripts/rex_pi.py *",
-      "python3 /Users/corntoole/.config/claude/lead-plugin/skills/rex-team/scripts/rex_readiness.py *",
-      "python3 /Users/corntoole/.config/claude/lead-plugin/skills/rex-team/scripts/rex_claude.py *",
-      "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.agents/skills/rex-team/scripts/rex_pi.py *",
-      "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.agents/skills/rex-team/scripts/rex_readiness.py *",
-      "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.agents/skills/rex-team/scripts/rex_claude.py *",
-      "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.claude/skills/rex-team/scripts/rex_pi.py *",
-      "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.claude/skills/rex-team/scripts/rex_readiness.py *",
-      "python3 /Users/corntoole/Projects/personal/corntoole/atelier/.claude/skills/rex-team/scripts/rex_claude.py *"
+      "python3 -s -E /Users/corntoole/.config/claude/lead-plugin/skills/rex-team/scripts/rex_pi.py *",
+      "python3 -s -E /Users/corntoole/.config/claude/lead-plugin/skills/rex-team/scripts/rex_readiness.py *",
+      "python3 -s -E /Users/corntoole/.config/claude/lead-plugin/skills/rex-team/scripts/rex_claude.py *",
+      "python3 -s -E /Users/corntoole/Projects/personal/corntoole/atelier/.agents/skills/rex-team/scripts/rex_pi.py *",
+      "python3 -s -E /Users/corntoole/Projects/personal/corntoole/atelier/.agents/skills/rex-team/scripts/rex_readiness.py *",
+      "python3 -s -E /Users/corntoole/Projects/personal/corntoole/atelier/.agents/skills/rex-team/scripts/rex_claude.py *",
+      "python3 -s -E /Users/corntoole/Projects/personal/corntoole/atelier/.claude/skills/rex-team/scripts/rex_pi.py *",
+      "python3 -s -E /Users/corntoole/Projects/personal/corntoole/atelier/.claude/skills/rex-team/scripts/rex_readiness.py *",
+      "python3 -s -E /Users/corntoole/Projects/personal/corntoole/atelier/.claude/skills/rex-team/scripts/rex_claude.py *"
     ],
     "filesystem": {
       "denyRead": [
@@ -134,7 +134,8 @@
         "~/.cache/nix",
         "~/.claude/shell-snapshots",
         "~/.claude/session-env",
-        "~/.config/claude/lead-plugin"
+        "~/.config/claude/lead-plugin",
+        "~/.dotfiles"
       ],
       "allowWrite": [
         "~/lead-work",
