@@ -106,19 +106,23 @@ let
     allowed-signers = "/var/lib/lead-signer/allowed_signers"
   '';
   leadGitConfig = pkgs.writeText "lead-gitconfig" "";
-  # Repo .git/config of colocated repos stays lead-writable (git needs it).
-  # Command-scope pins (GIT_CONFIG_COUNT beats repo config) for the keys that
+  # Repo .git/config stays lead-writable (git needs it); lead-home-setup.py
+  # drops all but plain keys at each start. Command-scope pins (GIT_CONFIG_COUNT beats repo config) for the keys that
   # run a program on a plain git log/diff/status, plus pager variables (C11
-  # judge MAJOR-2). Open: filter drivers (.gitattributes + filter.*.clean)
-  # and diff.external are not pinned.
+  # judge MAJOR-2). Filter drivers and diff.external have no safe pin: the
+  # config cleanup removes them.
   gitPins = {
-    GIT_CONFIG_COUNT = "3";
+    GIT_CONFIG_COUNT = "5";
     GIT_CONFIG_KEY_0 = "core.fsmonitor";
     GIT_CONFIG_VALUE_0 = "false";
     GIT_CONFIG_KEY_1 = "core.hooksPath";
     GIT_CONFIG_VALUE_1 = "/dev/null";
     GIT_CONFIG_KEY_2 = "core.pager";
     GIT_CONFIG_VALUE_2 = "cat";
+    GIT_CONFIG_KEY_3 = "core.attributesFile";
+    GIT_CONFIG_VALUE_3 = "/dev/null";
+    GIT_CONFIG_KEY_4 = "safe.bareRepository";
+    GIT_CONFIG_VALUE_4 = "explicit";
     GIT_PAGER = "cat";
     PAGER = "cat";
   };
@@ -193,8 +197,8 @@ let
 
   # Root cleanup at each lead-claude start, one run (one quarantine folder):
   # ~/.claude (review C10 B1), and ~/.config, ~/.local, ~/repos/*/.jj/repo/
-  # config.toml (review C10 M1, --lead-dirs). Open item: .git/config of
-  # colocated repos stays lead-writable (git needs it).
+  # config.toml (review C10 M1, --lead-dirs), and every git folder below
+  # ~/repos (review C11 M1).
   leadClaudeDirSetup = lib.concatStringsSep " " [
     "${pkgs.python3}/bin/python3 -I ${./lead-home-setup.py}"
     "--home /home/lead --lead-dirs"
@@ -483,6 +487,10 @@ in
     env.GIT_CONFIG_VALUE_1 = gitPins.GIT_CONFIG_VALUE_1;
     env.GIT_CONFIG_KEY_2 = gitPins.GIT_CONFIG_KEY_2;
     env.GIT_CONFIG_VALUE_2 = gitPins.GIT_CONFIG_VALUE_2;
+    env.GIT_CONFIG_KEY_3 = gitPins.GIT_CONFIG_KEY_3;
+    env.GIT_CONFIG_VALUE_3 = gitPins.GIT_CONFIG_VALUE_3;
+    env.GIT_CONFIG_KEY_4 = gitPins.GIT_CONFIG_KEY_4;
+    env.GIT_CONFIG_VALUE_4 = gitPins.GIT_CONFIG_VALUE_4;
     env.GIT_PAGER = gitPins.GIT_PAGER;
     env.PAGER = gitPins.PAGER;
     env.BASH_ENV = "";

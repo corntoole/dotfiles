@@ -32,15 +32,26 @@ lead code into later approved commands: every entry of ~/.config moves (jj
 reads the root-owned JJ_CONFIG instead; nothing else in this repo needs
 ~/.config), ~/.local keeps only `state`, and ~/repos/<r>/.jj/repo/config.toml
 moves (a jj repo config can set a pager, diff tool, fix.tools and the
-signing program, and beats JJ_CONFIG). ~/repos/<r>/.git/hooks moves too. Links on the way are never followed.
-.git/config of colocated repos is NOT touched (git needs it) and stays
-lead-writable: open item. A missing folder is skipped.
+signing program, and beats JJ_CONFIG). This is done for every folder at
+every depth below ~/repos, because git status in a repo also runs git in a
+nested repo (a gitlink) with the nested config. In each git folder (.git and
+.jj/repo/store/git) hooks, commondir, config.worktree and info/attributes
+move, and config is written again with only the keys in GIT_KEEP (review C11
+M1: a filter driver or diff.external there runs a program on a plain git
+status or diff). A .git, .jj, .jj/repo or ~/repos entry that is a link or a
+file moves: it points at a folder that is not cleaned. So does a
+.jj/repo/store/git_target that names another git folder than the two above.
+This means that jj workspaces, git worktrees and submodules below ~/repos do
+not survive a start. A folder that is too deep, or on another filesystem (a
+btrfs subvolume), moves too: the lead must not be able to stop the next start.
+Links are never followed. A missing folder is skipped.
 
 --no-root: skip chown and setpriv (tests run as a normal user).
 --migrate PATH (internal): the lead-side migration, run under setpriv.
 """
 import argparse
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -71,6 +82,28 @@ PROJECT_BAD = {"memory", "memory.md", "claude.md", "claude.local.md",
                "settings.json", "settings.local.json", ".claude", "agents",
                "commands", "skills", "hooks"}
 PROJECTS_MAX = 10000
+
+# .git/config keys that stay. None of them names a program. Every other
+# section and key is dropped, so a new git key is dropped too.
+GIT_KEEP = {
+    "core": {"repositoryformatversion", "filemode", "bare",
+             "logallrefupdates", "ignorecase", "precomposeunicode",
+             "symlinks"},
+    "extensions": {"objectformat", "refstorage", "relativeworktrees"},
+    "remote": {"url", "pushurl", "fetch", "tagopt", "prune"},
+    "branch": {"remote", "merge", "rebase"},
+}
+GIT_SUBSECTIONS = {"remote", "branch"}  # these need a name, the others none
+# Strict on purpose: no quote, backslash, comment sign, space or control
+# character, so git reads exactly what is written back.
+GIT_SECTION = re.compile(r'\[([A-Za-z]+)(?: "([A-Za-z0-9._/@+-]+)")?\]')
+GIT_LINE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]*=[ \t]*"
+                      r"([A-Za-z0-9._/:@+*^~%?=,-]*)")
+GIT_CONFIG_MAX = 256 * 1024
+# A folder deeper than this below ~/repos moves (the walk is recursive).
+REPOS_MAX_DEPTH = 100
+# The only git folders jj may use: its own store, or the colocated .git.
+JJ_GIT_TARGETS = (b"git", b"../../../.git")
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -346,6 +379,186 @@ def open_sub(name, fd):
     return os.open(name, DIR_FLAGS, dir_fd=fd)
 
 
+def clean_git_config(data):
+    """bytes of a git config -> bytes with only the GIT_KEEP entries. The
+    result is built from the parsed parts, never copied from the input."""
+    out, section, header, written = [], None, "", None
+    for raw in data.decode("utf-8", "replace").split("\n"):
+        line = raw.strip(" \t\r")
+        if line.startswith("["):
+            section = None
+            m = GIT_SECTION.fullmatch(line)
+            if m:
+                name, sname = m.group(1).lower(), m.group(2)
+                if name in GIT_KEEP and (sname is not None) == (name in GIT_SUBSECTIONS):
+                    section = name
+                    header = "[%s]" % name if sname is None else '[%s "%s"]' % (name, sname)
+            continue
+        m = GIT_LINE.fullmatch(line)
+        if section is None or not m:
+            continue
+        key, value = m.group(1), m.group(2)
+        if key.lower() not in GIT_KEEP[section]:
+            continue
+        # "helper::address" runs git-remote-<helper> (ext:: runs a command).
+        if (key.lower() in ("url", "pushurl", "remote")
+                and ("::" in value or value.startswith("-"))):
+            continue
+        if written != header:
+            out.append(header)
+            written = header
+        out.append("\t%s = %s" % (key, value))
+    return "".join(x + "\n" for x in out).encode("ascii")
+
+
+def rewrite_git_config(gfd, rel, a, q):
+    """Keep .git/config only if clean_git_config leaves it unchanged; else
+    move it to the quarantine and write the clean text as a new file."""
+    st = lstat("config", gfd)
+    if st is None:
+        return
+    data = None
+    if stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= GIT_CONFIG_MAX:
+        fd = os.open("config", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                     | os.O_CLOEXEC, dir_fd=gfd)
+        try:
+            data = os.read(fd, GIT_CONFIG_MAX + 1)
+            while len(data) < st.st_size:
+                more = os.read(fd, st.st_size - len(data))
+                if not more:
+                    break
+                data += more
+        finally:
+            os.close(fd)
+    clean = None if data is None else clean_git_config(data)
+    if clean is not None and clean == data:
+        return
+    q.move_to("config", gfd, rel)
+    if clean is None:  # a link, a special or a very large file: nothing kept
+        return
+    fd = os.open("config", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                 | os.O_CLOEXEC, 0o600, dir_fd=gfd)
+    try:
+        while clean:
+            clean = clean[os.write(fd, clean):]
+        if not a.no_root:
+            os.fchown(fd, a.lead_uid, a.lead_gid)
+        os.fchmod(fd, 0o644)
+    finally:
+        os.close(fd)
+    say("wrote %s/config with the allowed keys only" % "/".join(rel[1:]))
+
+
+def clean_git_dir(cur, rel, a, q):
+    """Clean the git folder open at CUR."""
+    # hooks: git runs these (C11 judge MAJOR-2); commondir and
+    # config.worktree add config from a place that is not cleaned here.
+    for name in ("hooks", "commondir", "config.worktree"):
+        if lstat(name, cur) is not None:
+            q.move_to(name, cur, rel)
+    st = lstat("info", cur)
+    if st is not None and not stat.S_ISDIR(st.st_mode):
+        q.move_to("info", cur, rel)
+    elif st is not None:
+        ifd = os.open("info", DIR_FLAGS, dir_fd=cur)
+        try:
+            if lstat("attributes", ifd) is not None:
+                q.move_to("attributes", ifd, rel + ("info",))
+        finally:
+            os.close(ifd)
+    rewrite_git_config(cur, rel, a, q)
+
+
+def open_real(name, fd, rel, q, hdev):
+    """fd of the folder NAME below fd, or None when missing. Anything else
+    there moves to the quarantine."""
+    st = lstat(name, fd)
+    if st is None:
+        return None
+    if not stat.S_ISDIR(st.st_mode):
+        q.move_to(name, fd, rel)
+        return None
+    nfd = os.open(name, DIR_FLAGS, dir_fd=fd)
+    if os.fstat(nfd).st_dev != hdev:
+        # Nothing can be moved out of it. The folder itself can, when it is a
+        # btrfs subvolume (lead can make one); a mount fails here (closed).
+        os.close(nfd)
+        q.move_to(name, fd, rel)
+        return None
+    return nfd
+
+
+def clean_jj(jfd, rel, a, q, hdev):
+    """Clean the .jj folder open at JFD."""
+    if lstat("workspace-config.toml", jfd) is not None:
+        q.move_to("workspace-config.toml", jfd, rel)
+    rfd = open_real("repo", jfd, rel, q, hdev)
+    if rfd is None:
+        return
+    try:
+        rel += ("repo",)
+        if lstat("config.toml", rfd) is not None:
+            q.move_to("config.toml", rfd, rel)
+        sfd = open_real("store", rfd, rel, q, hdev)
+        if sfd is None:
+            return
+        try:
+            st = lstat("git_target", sfd)
+            if st is not None and not jj_target_ok(st, sfd):
+                q.move_to("git_target", sfd, rel + ("store",))
+            gfd = open_real("git", sfd, rel + ("store",), q, hdev)
+            if gfd is not None:
+                try:
+                    clean_git_dir(gfd, rel + ("store", "git"), a, q)
+                finally:
+                    os.close(gfd)
+        finally:
+            os.close(sfd)
+    finally:
+        os.close(rfd)
+
+
+def jj_target_ok(st, sfd):
+    """True if git_target names a git folder that clean_tree cleans."""
+    if not stat.S_ISREG(st.st_mode) or st.st_size > 64:
+        return False
+    fd = os.open("git_target", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                 | os.O_CLOEXEC, dir_fd=sfd)
+    try:
+        return os.read(fd, 65).rstrip(b"\n") in JJ_GIT_TARGETS
+    finally:
+        os.close(fd)
+
+
+def clean_tree(fd, rel, a, q, hdev):
+    """Walk the folder open at FD and clean every .git and .jj in it."""
+    for name in sorted(os.listdir(fd)):
+        st = lstat(name, fd)
+        if st is None:
+            continue
+        special = name in (".git", ".jj")
+        if not special and not stat.S_ISDIR(st.st_mode):
+            # A link directly in ~/repos is a repo that lives elsewhere.
+            if len(rel) == 2 and stat.S_ISLNK(st.st_mode):
+                q.move_to(name, fd, rel)
+            continue
+        if not special and len(rel) >= REPOS_MAX_DEPTH:
+            q.move_to(name, fd, rel)
+            continue
+        nfd = open_real(name, fd, rel, q, hdev)
+        if nfd is None:
+            continue
+        try:
+            if name == ".git":
+                clean_git_dir(nfd, rel + (name,), a, q)
+            elif name == ".jj":
+                clean_jj(nfd, rel + (name,), a, q, hdev)
+            else:
+                clean_tree(nfd, rel + (name,), a, q, hdev)
+        finally:
+            os.close(nfd)
+
+
 def lead_dirs(a):
     home = a.home.rstrip("/")
     parent, hname = os.path.split(home)
@@ -382,45 +595,7 @@ def lead_dirs(a):
         if rfd is None:
             return
         try:
-            for r in sorted(os.listdir(rfd)):
-                fds = []
-                try:
-                    cur = rfd
-                    for part in (r, ".jj", "repo"):
-                        nfd = open_sub(part, cur)
-                        if nfd is None:
-                            break
-                        fds.append(nfd)
-                        cur = nfd
-                    else:
-                        if os.fstat(cur).st_dev != hdev:
-                            raise SystemExit("~/repos/%s is on another filesystem" % r)
-                        if lstat("config.toml", cur) is not None:
-                            q.move_to("config.toml", cur,
-                                      ("home", "repos", r, ".jj", "repo"))
-                finally:
-                    for f in fds:
-                        os.close(f)
-                # ~/repos/<r>/.git/hooks: git runs these (C11 judge MAJOR-2);
-                # jj does not need them. The whole folder moves; git works
-                # without it. core.hooksPath=/dev/null (lead.nix gitPins) is
-                # the second layer. .git/config stays (open item).
-                gfd = None
-                try:
-                    r_fd = open_sub(r, rfd)
-                    if r_fd is not None:
-                        try:
-                            gfd = open_sub(".git", r_fd)
-                        finally:
-                            os.close(r_fd)
-                    if gfd is not None:
-                        if os.fstat(gfd).st_dev != hdev:
-                            raise SystemExit("~/repos/%s/.git is on another filesystem" % r)
-                        if lstat("hooks", gfd) is not None:
-                            q.move_to("hooks", gfd, ("home", "repos", r, ".git"))
-                finally:
-                    if gfd is not None:
-                        os.close(gfd)
+            clean_tree(rfd, ("home", "repos"), a, q, hdev)
         finally:
             os.close(rfd)
     finally:

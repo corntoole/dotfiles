@@ -172,5 +172,140 @@ class Case(unittest.TestCase):
             self.assertTrue(os.path.lexists(qd[n]))
 
 
+def load():
+    spec = importlib.util.spec_from_file_location("lhs", SCRIPT)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+PLAIN = (b'[core]\n\trepositoryformatversion = 0\n\tbare = false\n'
+         b'[remote "origin"]\n\turl = git@example.com:a/b.git\n'
+         b'\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
+         b'[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n')
+
+
+class GitConfig(unittest.TestCase):
+    """The pure filter; writes no .git folder."""
+
+    def setUp(self):
+        self.clean = load().clean_git_config
+
+    def test_plain_config_unchanged(self):
+        self.assertEqual(self.clean(PLAIN), PLAIN)
+
+    def test_program_keys_dropped(self):
+        bad = (b'[core]\n\tfsmonitor = /x\n\tsshCommand = /x\n\tattributesFile = /x\n'
+               b'\tworktree = /x\n'
+               b'[filter "x"]\n\tclean = /x\n\tprocess = /x\n[diff]\n\texternal = /x\n'
+               b'[diff "x"]\n\tcommand = /x\n\ttextconv = /x\n[include]\n\tpath = /x\n'
+               b'[includeIf "gitdir:/"]\n\tpath = /x\n[gpg]\n\tprogram = /x\n'
+               b'[alias]\n\tst = !/x\n[remote "o"]\n\tuploadpack = /x\n'
+               b'\turl = ext::/x\n\tpushurl = -oProxyCommand=x\n'
+               b'[branch "m"]\n\tremote = ext::/x\n')
+        self.assertEqual(self.clean(bad), b"")
+
+    def test_syntax_tricks_dropped(self):
+        for bad in (b'[core] fsmonitor = /x\n', b'[core]\n\tbare = false \\\n',
+                    b'[core]\n\tbare = "a\\n[filter]"\n', b'[filter.x]\n\turl = a\n',
+                    b'[core "x"]\n\tbare = true\n', b'[remote]\n\turl = a\n'):
+            self.assertEqual(self.clean(bad), b"", bad)
+
+    def test_key_after_bad_header_dropped(self):
+        self.assertEqual(self.clean(b'[core]\n[filter "x y"]\n\tbare = true\n'), b"")
+
+
+class GitDirs(unittest.TestCase):
+    """lead_dirs on the git folders of a repo."""
+
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t.cleanup)
+        self.home = os.path.join(self.t.name, "home", "lead")
+        self.q = os.path.join(self.t.name, "quarantine")
+        os.makedirs(self.home)
+
+    def put(self, rel, data):
+        path = os.path.join(self.home, "repos", "r", rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def run_dirs(self):
+        r = subprocess.run(
+            [sys.executable, "-I", SCRIPT, "--home", self.home, "--quarantine", self.q,
+             "--lead-dirs", "--no-root"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stderr
+
+    def test_both_git_folders_cleaned(self):
+        for g in (".git", ".jj/repo/store/git"):
+            cfg = self.put(g + "/config", PLAIN + b'[filter "x"]\n\tclean = /x\n')
+            gone = [self.put(g + "/" + n, b"x") for n in
+                    ("info/attributes", "config.worktree", "commondir", "hooks/pre-commit")]
+            keep = self.put(g + "/info/exclude", b"x")
+            self.run_dirs()
+            with open(cfg, "rb") as f:
+                self.assertEqual(f.read(), PLAIN)
+            for path in gone:
+                self.assertFalse(os.path.lexists(path), path)
+            self.assertTrue(os.path.exists(keep))
+
+    def test_nested_repo_cleaned(self):
+        cfg = self.put("a/b/.git/config", PLAIN + b'[filter "x"]\n\tclean = /x\n')
+        self.run_dirs()
+        with open(cfg, "rb") as f:
+            self.assertEqual(f.read(), PLAIN)
+
+    def test_links_and_git_files_moved(self):
+        other = os.path.join(self.t.name, "other")
+        os.makedirs(os.path.join(other, "git"))
+        pointer = self.put("sub/.git", b"gitdir: /x\n")
+        links = [self.put("x/keep", b"").replace("x/keep", n) for n in ("y/.git", "y/.jj")]
+        os.makedirs(os.path.dirname(links[0]))
+        links.append(os.path.join(self.home, "repos", "linked"))
+        for link in links:
+            os.symlink(other, link)
+        intree = os.path.join(self.home, "repos", "r", "x", "file-link")
+        os.symlink("keep", intree)
+        self.run_dirs()
+        for path in links + [pointer]:
+            self.assertFalse(os.path.lexists(path), path)
+        self.assertTrue(os.path.islink(intree))
+        self.assertTrue(os.path.isdir(os.path.join(other, "git")))
+
+    def test_deep_folder_moved_not_fatal(self):
+        deep = os.path.join(self.home, "repos", *["d"] * 120)
+        os.makedirs(deep)
+        self.run_dirs()
+        self.assertFalse(os.path.lexists(deep))
+
+    def test_jj_git_target(self):
+        for i, ok in enumerate((b"git", b"../../../.git\n")):
+            path = self.put("ok%d/.jj/repo/store/git_target" % i, ok)
+            self.run_dirs()
+            self.assertTrue(os.path.exists(path), ok)
+        for i, bad in enumerate((b"/tmp/evil", b"../../../../evil/.git", b"x" * 100)):
+            path = self.put("bad%d/.jj/repo/store/git_target" % i, bad)
+            self.run_dirs()
+            self.assertFalse(os.path.lexists(path), bad)
+
+    def test_plain_config_not_moved(self):
+        self.put(".git/config", PLAIN)
+        self.assertNotIn("quarantined", self.run_dirs())
+
+    def test_config_link_not_followed(self):
+        target = os.path.join(self.t.name, "target")
+        with open(target, "wb") as f:
+            f.write(PLAIN)
+        cfg = self.put(".git/HEAD", b"x").replace("HEAD", "config")
+        os.symlink(target, cfg)
+        self.run_dirs()
+        self.assertFalse(os.path.lexists(cfg))
+        with open(target, "rb") as f:
+            self.assertEqual(f.read(), PLAIN)
+
+
 if __name__ == "__main__":
     unittest.main()
