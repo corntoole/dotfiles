@@ -56,6 +56,12 @@ approval or the auto-mode classifier. `rex` and the scripts can run any command
 in any pane. `lead-vm` only runs commands in the `agent-sandbox` VM as `agent`,
 with a working directory under `/work`.
 
+A compound command does not match, so it stays sandboxed. The lead plugin hook
+`hooks/rex_alone.py` rejects `rex` and `lead-vm` in that form (pipe, `;`, `&&`,
+`$( )`, variable or wrapper, full path) and says to run it alone. It does not
+check the launch scripts, and it is not a security control.
+Test: `/usr/bin/python3 -B dot_config/claude/tests/test_rex_alone.py`.
+
 VM rebuilds need root in the VM, so a lead session cannot do them. Use
 `claude-nosandbox`.
 
