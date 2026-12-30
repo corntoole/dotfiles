@@ -71,6 +71,7 @@
       "Edit(~/Projects/Git/dotfiles/skills-lock.json)",
       "Edit(~/.claude/**)",
       "Edit(~/.config/claude/**)",
+      "Edit(~/.config/rex-team/**)",
       "Edit(**/.mcp.json)",
       "Edit(**/.jj/repo/config.toml)",
       "Edit(**/.git/config)",
@@ -137,6 +138,7 @@
         "~/.claude/shell-snapshots",
         "~/.claude/session-env",
         "~/.config/claude/lead-plugin",
+        "~/.config/rex-team",
         "~/.dotfiles"
       ],
       "allowWrite": [
@@ -302,6 +304,7 @@
         "~/.optmem/memo",
         "/Users/corntoole/Projects/personal/corntoole/atelier/skills-lock.json",
         "~/.config/claude",
+        "~/.config/rex-team",
         "/Users/corntoole/Projects/Git/dotfiles/.git/objects/info",
         "/Users/corntoole/Projects/personal/corntoole/skills/.git/objects/info",
         "/Users/corntoole/Projects/personal/corntoole/atelier/.git/objects/info"
