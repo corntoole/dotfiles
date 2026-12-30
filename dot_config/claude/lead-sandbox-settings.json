@@ -1,7 +1,9 @@
 {
   "permissions": {
+    "ask": [
+      "WebFetch"
+    ],
     "deny": [
-      "WebFetch",
       "Read(~/.ssh/**)",
       "Read(~/.gnupg/**)",
       "Read(~/.aws/**)",

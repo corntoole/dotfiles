@@ -43,8 +43,12 @@ Why:
   shell rc files, `~/.local/bin`, and the opt-out log.
 - **Network:** `github.com`, `codeload.github.com`, `forge.smol.ai`. github.com is
   still an exfiltration path; the read denies are the real control.
-- **Other tools:** `permissions.deny` blocks WebFetch, Read of credential paths,
-  and Edit of the protected paths. MCP tools are not covered.
+- **Web pages:** `permissions.ask` makes each WebFetch call prompt, also in auto
+  mode. Read the address before you approve: it can carry data out. The sandbox
+  network list does not limit WebFetch. A fetched page reaches an agent that can
+  read the files above, so treat page text as data.
+- **Other tools:** `permissions.deny` blocks Read of credential paths and Edit of
+  the protected paths. MCP tools are not covered.
 
 ## Excluded commands: all are full bypasses
 
