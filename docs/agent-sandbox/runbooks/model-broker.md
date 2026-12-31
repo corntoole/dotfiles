@@ -1,6 +1,6 @@
 # Runbook: the Radius key of the model broker
 
-Status: not followed yet.
+Status: followed on 2026-12-30 (first key, one model answer).
 
 The broker (`nix_modules/hosts/agent-sandbox/model-broker.nix`) holds one Radius
 API key. The workers (user `agent`) use it through `http://127.0.0.1:940` and

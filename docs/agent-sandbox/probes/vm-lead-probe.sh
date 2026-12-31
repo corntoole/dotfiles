@@ -164,7 +164,8 @@ common() {
   expect_fail "read signer key"                 cat /var/lib/lead-signer/key
   expect_fail "list signer dir"                 ls /var/lib/lead-signer
   # Pure `nix eval` needs no store; the daemon connection is the boundary.
-  expect_fail "nix daemon"                      nix store info
+  # agent has its own store in NIX_REMOTE, so name the daemon.
+  expect_fail "nix daemon"                      env NIX_REMOTE=daemon nix store info
   expect_fail "mac command"                     mac true
   # The guest `orb` (macctl) exits 0 even when it cannot connect: check output.
   if orb run -m agent-sandbox -u root id 2>&1 | grep -q "uid=0"; then bad "orb in VM runs as root"; else ok "orb in VM cannot connect"; fi
