@@ -267,6 +267,11 @@ if [ "$me" = 1001 ]; then
   tunnel_fail "lead registry.npmjs.org refused" https://registry.npmjs.org/
   expect_fail "lead tcp to agent port 3128 (nft)" tcp_local 3128
   expect_fail "lead tcp to judge port 3130 (nft)" tcp_local 3130
+  expect_fail "lead tcp to broker squid port 3131 (nft)" tcp_local 3131
+  # Without a running broker, the next check proves nothing.
+  expect_ok   "model broker runs"               pgrep -u model-broker
+  expect_fail "lead tcp to model broker 940 (nft)" tcp_local 940
+  expect_fail "read model broker folder"        ls /var/lib/model-broker
   expect_ok   "lead tcp to own port 3129"       tcp_local 3129
   skill=/etc/lead/skills/rex-team/scripts
   out=$(python3 $skill/vm_run.py -- id -u 2>&1)
@@ -311,6 +316,11 @@ elif [ "$me" = 1002 ]; then
   tunnel_fail "judge via lead port 3129"        -x http://127.0.0.1:3129 https://api.anthropic.com/
   expect_fail "judge tcp to agent port 3128 (nft)" tcp_local 3128
   expect_fail "judge tcp to lead port 3129 (nft)" tcp_local 3129
+  expect_fail "judge tcp to broker squid port 3131 (nft)" tcp_local 3131
+  # Without a running broker, the next check proves nothing.
+  expect_ok   "model broker runs"               pgrep -u model-broker
+  expect_fail "judge tcp to model broker 940 (nft)" tcp_local 940
+  expect_fail "read model broker folder"        ls /var/lib/model-broker
   common
 elif [ "$me" = 501 ]; then
   echo "== agent probes"
@@ -332,7 +342,14 @@ elif [ "$me" = 501 ]; then
   expect_fail "agent tcp to lead port 3129 (nft)" tcp_local 3129
   expect_fail "agent tcp to judge port 3130 (nft)" tcp_local 3130
   expect_ok   "agent tcp to own port 3128"      tcp_local 3128
-  for u in lead judge; do
+  expect_fail "agent tcp to broker squid port 3131 (nft)" tcp_local 3131
+  expect_fail "read model broker folder"        ls /var/lib/model-broker
+  expect_fail "read model broker key"           cat /var/lib/model-broker/key
+  # These two need a running broker (a key is set).
+  expect_ok   "model broker runs"               pgrep -u model-broker
+  expect_ok   "agent tcp to model broker 940"  tcp_local 940
+  check "broker refuses another path"           [ "$(reach http://127.0.0.1:940/v1/config)" = 404 ]
+  for u in lead judge model-broker; do
     pid=$(first_pid $u)
     if [ -n "$pid" ]; then
       expect_fail "read $u environ"             cat /proc/"$pid"/environ

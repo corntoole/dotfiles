@@ -122,6 +122,9 @@ Do this step only when the pins in `agent-tools.nix` changed.
 
 ### Step 6: Check the result
 
+Before the checks: if the VM has no Radius key (a new VM, or the first switch
+with the model broker), do [model-broker.md](model-broker.md).
+
 1. Make sure that no unit failed. The output shows 0 units.
 
    ```sh

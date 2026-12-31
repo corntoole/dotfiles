@@ -27,6 +27,7 @@ in
     ./orbstack.nix
     ./egress.nix
     ./agent-tools.nix
+    ./model-broker.nix
     ./lead.nix
     ./lead-transfer.nix
   ];

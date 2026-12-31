@@ -5,7 +5,11 @@
 #   agent (uid 501)  -> 127.0.0.1:3128 -> agentHosts
 #   lead  (uid 1001) -> 127.0.0.1:3129 -> leadHosts
 #   judge (uid 1002) -> 127.0.0.1:3130 -> judgeHosts
+#   model-broker (uid 450) -> 127.0.0.1:3131 -> brokerHosts
+# Only agent may connect to the model broker (127.0.0.1:940).
 let
+  broker = import ./model-broker-ports.nix;
+  agentUid = 501;
   agentHosts = [
     "radius.pi.dev"
     "radius.earendil.com"
@@ -44,10 +48,14 @@ let
     # No npm: to update judge tools, add "registry.npmjs.org" here for one
     # agent-install-tools run only (user approval), then remove it.
   ];
+  # The model broker holds the Radius key (model-broker.nix).
+  brokerHosts = [ "radius.pi.dev" ];
   roles = [
-    { name = "agent"; uid = 501; port = 3128; hosts = agentHosts; }
+    { name = "agent"; uid = agentUid; port = 3128; hosts = agentHosts; }
     { name = "lead"; uid = 1001; port = 3129; hosts = leadHosts; }
     { name = "judge"; uid = 1002; port = 3130; hosts = judgeHosts; }
+    # proxyOnly: no other loopback service, only replies and its squid port.
+    { name = "broker"; uid = broker.uid; port = broker.squid; hosts = brokerHosts; proxyOnly = true; }
   ];
 in
 { config, lib, pkgs, ... }:
@@ -115,7 +123,7 @@ let
     cache deny all
 
     cache_log       stdio:/var/log/squid/cache.log
-    # Audit: %lp is the squid port: 3128 agent, 3129 lead, 3130 judge.
+    # Audit: %lp is the squid port: 3128 agent, 3129 lead, 3130 judge, 3131 broker.
     logformat audit %ts.%03tu lp=%lp %>a %Ss/%03>Hs %rm %ru sni=%ssl::>sni
     access_log      stdio:/var/log/squid/access.log audit
     pid_filename    /run/squid.pid
@@ -194,7 +202,9 @@ in
       in ''
         meta skuid ${uid} oif "lo" tcp dport { ${others} } counter drop
         meta skuid ${uid} oif "lo" tcp dport ${toString r.port} ct state new add @proxy_conns_${uid} { meta skuid ct count over 256 } counter drop
-        meta skuid ${uid} oif "lo" accept
+        ${if r.proxyOnly or false
+          then ''meta skuid ${uid} oif "lo" tcp dport ${toString r.port} accept''
+          else ''meta skuid ${uid} oif "lo" accept''}
         meta skuid ${uid} ct state established,related accept
         meta skuid ${uid} counter drop
       '';
@@ -206,8 +216,16 @@ in
         size 16
       }
       '')}
+      set broker_conns {
+        type uid
+        flags dynamic
+        size 16
+      }
       chain output {
         type filter hook output priority 0; policy accept;
+        # Before the roles: their chains accept other loopback traffic.
+        oif "lo" tcp dport ${toString broker.listen} meta skuid != ${toString agentUid} counter drop
+        oif "lo" tcp dport ${toString broker.listen} ct state new add @broker_conns { meta skuid ct count over 256 } counter drop
         ${forRoles chainFor}
         # Nix builders (fixed-output fetches) keep egress.
         meta skgid ${toString config.ids.gids.nixbld} accept
