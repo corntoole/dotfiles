@@ -1,6 +1,7 @@
 # Runbook: switch personal model providers
 
-Status: not followed yet.
+Status: followed on 2026-12-30 (off, VM restart, on). The probe passed in both
+modes as lead, judge and agent on 2026-12-31. Rollback not tested.
 
 ## Before employer work
 

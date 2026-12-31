@@ -1,7 +1,6 @@
 # Runbook: rebuild the agent-sandbox VM
 
-Status: not followed yet. The user did the steps by hand on 2026-12-26.
-Rollback not tested.
+Status: steps 2 to 4 were followed on 2026-12-30, two times. Rollback not tested.
 
 Related: [plan section 10.21, item D2](../plan.md).
 

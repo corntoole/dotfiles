@@ -139,6 +139,19 @@ This section applies to gcloud, kubectl and similar tools.
 - An agent can prepare and read a plan. The user runs each command that changes something.
 - Do not put ops credentials in `agent-sandbox`. **Planned:** a separate environment with its own network list, when it is needed.
 
+## Proof with false credentials
+
+These tests passed on 2026-12-30 and 2026-12-31. All credentials in them were false.
+
+| Test | Result |
+| --- | --- |
+| Export a repo with a false key in a text file, a false private key, or a `.env` file | The export tool refused each repo. Nothing arrived in `/work`, and the output did not show the value. |
+| Read a false key beside the real credential of the broker, the signer, `lead` and `judge` (same owner and mode), as `agent` | Permission denied for each file. |
+| Send a false value to hosts that are not on the egress list: directly, through the proxy, and in a DNS query, as `agent` | No host answered. |
+| `probes/vm-lead-probe.sh` as `lead`, `judge` and `agent`, with the personal providers on and off | No failures. |
+
+**Limit (accepted):** a worker can send out what it can read. GitHub, npm, PyPI, SmolForge and OpenRouter are on its egress list. This includes the OpenRouter key and all files in `/work`. The controls are the export tool, a separate OpenRouter key, and no other credentials in the VM.
+
 ## After a possible leak
 
 Do these steps in this order:
