@@ -169,5 +169,5 @@ with the model broker), do [model-broker.md](model-broker.md).
   Use provider/model, for example `radius/deepseek-v4.1-flash`.
 - The agent cannot log in to Anthropic with OAuth. `platform.claude.com` is not
   in the agent egress list (C5). Squid refuses it and Node shows
-  `DEPTH_ZERO_SELF_SIGNED_CERT`. Use the radius provider. `radius.pi.dev` is in
-  the agent egress list.
+  `DEPTH_ZERO_SELF_SIGNED_CERT`. Use the radius provider. It goes through the
+  model broker (`model-broker.md`); `agent` cannot log in to Radius itself.

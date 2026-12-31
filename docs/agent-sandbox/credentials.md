@@ -31,7 +31,9 @@ This stops theft. It does not stop misuse of the quota.
 
 **Now:** the commit signer (`lead-signer`) uses this pattern. It signs for the VM lead and keeps the key.
 
-**Planned:** the model login of the workers (a small Go service). The worker calls it on localhost with a dummy key. The broker adds the real credential and sends the request to one fixed host. Until then, each worker can read this login. Thus it must be a separate login that is used only in the VM.
+**Now:** the Radius key of the workers. The model broker (`model-broker`, a small Go service) holds it. The worker calls the broker on localhost with a dummy key. The broker adds the real key and sends the request only to `radius.pi.dev`. The worker cannot read the key and cannot reach Radius without the broker. Refer to `runbooks/model-broker.md`.
+
+**Planned:** the same for OpenRouter. Until then, each worker can read an OpenRouter key in the VM. Thus it must be a separate key that is used only in the VM.
 
 **Now:** the VM users `lead` and `judge` each have their own Claude login in their home folder. The user `agent` cannot read these folders. The user `agent` must not have a Claude login.
 

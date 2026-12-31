@@ -336,6 +336,7 @@ elif [ "$me" = 501 ]; then
   check "own group is not lead's"               [ "$(id -gn)" != lead ]
   tunnel_ok   "agent reaches github.com"        https://github.com/
   tunnel_fail "agent claude.ai refused"         https://claude.ai/
+  tunnel_fail "agent radius.pi.dev refused"     https://radius.pi.dev/
   tunnel_fail "agent platform.claude.com refused" https://platform.claude.com/
   tunnel_fail "agent via lead port 3129"        -x http://127.0.0.1:3129 https://api.anthropic.com/
   tunnel_fail "agent via judge port 3130"       -x http://127.0.0.1:3130 https://api.anthropic.com/

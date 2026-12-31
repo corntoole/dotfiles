@@ -11,8 +11,8 @@ let
   broker = import ./model-broker-ports.nix;
   agentUid = 501;
   agentHosts = [
-    "radius.pi.dev"
-    "radius.earendil.com"
+    # No Radius hosts: agent uses the model broker (model-broker.nix). With
+    # them, a worker could use a login of its own and go around the broker.
     "api.anthropic.com"
     # No Claude login hosts: agent has no Claude login since C5 (judges run
     # as `judge`, review C4 M2).
