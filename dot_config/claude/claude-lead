@@ -6,6 +6,7 @@
 # - cwd ~/lead-work/.lead-cwd: the cwd is always writable, so it is an empty dir under the
 #   lead's normal write root.
 # - The rex-team skill comes from the "lead" plugin; atelier AGENTS.md is appended to the prompt.
+# - Claude starts with only allowlisted environment variables, never secret-looking names.
 set -euo pipefail
 
 settings="$HOME/.config/claude/lead-sandbox-settings.json"
@@ -36,5 +37,47 @@ unset CLAUDE_CONFIG_DIR
 mkdir -p "$cwd"; chmod 700 "$cwd"
 cd "$cwd"
 export PATH="$rex_bin_dir:$PATH"
-exec claude --setting-sources user --settings "$settings" --plugin-dir "$plugin" \
+
+looks_secret() {
+  local match=1
+  shopt -s nocasematch
+  case "$1" in
+    *TOKEN*|*SECRET*|*PASSWORD*|*PASSWD*|*CREDENTIAL*|*APIKEY*|*API_KEY*|\
+    *ACCESS_KEY*|*PRIVATE_KEY*|*_KEY|*_PAT|*_AUTH) match=0 ;;
+  esac
+  shopt -u nocasematch
+  return "$match"
+}
+
+# Read only names from compgen. Indirect expansion preserves the exact values.
+env_args=()
+dropped=
+while IFS= read -r name; do
+  [[ "$name" =~ ^[a-zA-Z_][a-zA-Z_0-9]*$ ]] || continue
+  [[ -n "${!name+x}" ]] || continue
+  if looks_secret "$name"; then
+    case "$name" in
+      STARSHIP_SESSION_KEY|OSC7577_TOKEN) ;;
+      *) dropped="$dropped $name" ;;
+    esac
+    continue
+  fi
+  case "$name" in
+    HOME|USER|LOGNAME|SHELL|PATH|TERM|COLORTERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|\
+    TERMINFO|TERMINFO_DIRS|LANG|TMPDIR|EDITOR|VISUAL|PAGER|NIX_SSL_CERT_FILE|\
+    SSL_CERT_FILE|NODE_EXTRA_CA_CERTS|NIX_PROFILES|NIX_USER_PROFILE_DIR|\
+    __CF_USER_TEXT_ENCODING|CLAUDE_CODE_SUBAGENT_MODEL|LC_*|XDG_*|REX_*|ATUIN_*)
+      env_args+=("$name=${!name}") ;;
+  esac
+done < <(compgen -e)
+if [[ -n "$dropped" ]]; then
+  printf 'claude-lead: dropped secret-looking environment variables:%s\n' "$dropped" >&2
+  # Claude redraws the screen and hides this line, so wait in a terminal.
+  if [[ -t 0 && -t 2 ]]; then
+    read -r -p "claude-lead: press Enter to continue " || true
+  fi
+fi
+
+exec /usr/bin/env -i ${env_args[@]+"${env_args[@]}"} claude \
+  --setting-sources user --settings "$settings" --plugin-dir "$plugin" \
   --append-system-prompt-file "$rules" "$@"

@@ -75,9 +75,7 @@ Ask these questions in this order:
 - The allowlist is empty at the start. The user adds a repo when a task needs it.
 - Never: `dotfiles-private`, employer repos, repos that contain secrets.
 
-**Now:** this is a rule that people and leads follow.
-
-**Planned:** the export tool (`vm_workspace.py export`) refuses a repo that is not on the list or fails the scan. A `clean` command deletes old exports.
+**Now:** people and leads follow these rules. The export tool (`vm_workspace.py export`) refuses a repo that is not on the list or fails the scan. A `clean` command deletes old exports.
 
 ## Model providers and work use
 

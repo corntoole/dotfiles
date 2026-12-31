@@ -6,9 +6,16 @@ Start lead sessions with `claude-lead`. It:
 - refuses flags that would change the policy (`--settings`, `--setting-sources`,
   `--add-dir`, `--permission-mode`, `--dangerously-skip-permissions`,
   `--allowedTools`, `--mcp-config`, `--plugin-dir`, `--agents`, system prompt flags),
-- unsets `CLAUDE_CONFIG_DIR`, changes to the empty `~/lead-work/.lead-cwd`, puts the
-  Rex CLI on PATH, and runs
+- drops `CLAUDE_CONFIG_DIR` and all other variables outside the allowlist, changes
+  to the empty `~/lead-work/.lead-cwd`, puts the Rex CLI on PATH, and runs
   `claude --setting-sources user --settings ~/.config/claude/lead-sandbox-settings.json --plugin-dir ~/.config/claude/lead-plugin --append-system-prompt-file <atelier>/AGENTS.md`.
+
+Claude starts with a clean environment. The launcher passes only set variables
+on its allowlist and drops secret-looking names even if a prefix allows them.
+It reports dropped secret-looking names, not their values, except for two shell
+and terminal state variables. In a terminal it then waits for Enter, because
+Claude hides the message. If a lead needs another variable, add its exact
+name to the allowlist in `claude-lead`. Do not add credentials.
 
 Why:
 
@@ -25,11 +32,13 @@ Why:
 
 ## What the policy does
 
-- **Reads:** all of `~` is denied, then these are allowed again: `~/lead-work`,
-  `~/agent-work`, `~/Projects`, `~/.optmem`, `~/.local/state/rex-team`, tool dirs
-  on PATH, `~/.config/jj`, `~/.gitconfig`, `~/.cache/nix`, and Claude's shell
-  snapshot dirs. `~/.dotfiles` is allowed because the Nix link to `lead-plugin`
-  goes through it; it is a link to `~/Projects/Git/dotfiles`, already allowed. `.env` files under the work roots stay denied.
+- **Reads:** the Bash sandbox denies reads in `~` by default. Exceptions include
+  `~/lead-work`, `~/agent-work`, `~/Projects`, the listed tool and state paths,
+  `~/.config/jj`, `~/.gitconfig`, and the lead plugin. `~/.dotfiles` is allowed
+  because the Nix link to `lead-plugin` goes through it. Under the three work
+  roots, both Bash and the Read tool deny `.env`, `.env.*`, and common credential
+  and private key filenames. CA bundles such as `cacert.pem` are not denied by
+  these filename rules.
 - **Writes:** the cwd, `~/lead-work`, `~/agent-work`, `~/.optmem/memory`,
   `~/.local/state/rex-team`, the temp dirs, and for the dotfiles, skills and atelier
   repos only the jj op/index/object stores and git `objects`, `refs`, `logs`,
@@ -109,6 +118,7 @@ rex-team `--no-sandbox` opt-outs go to `~/.local/state/rex-team/sandbox-optout.l
   dotfiles Edit rules leave out `.jj` and `.git` (the lead's jj commits write there).
 - Project settings merge with `--settings`; a stale atelier symlink target adds its
   own denies.
-- `**/` globs match only under the session cwd; use absolute paths or `~/x/**/`.
+- `Read(**/x)` matches only under the session cwd. Use a rooted rule such as
+  `Read(~/lead-work/**/x)` to cover a work root.
 - Skills from `--add-dir` do not load with `--setting-sources user`; plugin skills do.
 - A sandboxed command cannot reach the nix daemon socket.

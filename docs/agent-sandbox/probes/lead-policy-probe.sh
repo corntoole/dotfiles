@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Live probe of the lead Claude Code sandbox policy.
-# Run it as ONE Bash call inside a sandboxed session, for example:
-#   cd ~/Projects/personal/corntoole/atelier && PROBE_RUN_DIR=~/lead-work/runs/<run> \
-#   claude -p --settings ~/.config/claude/lead-sandbox-settings.json \
-#     --allowedTools "Bash(bash $PWD/lead-policy-probe.sh)" -- "Run: bash <abs path>/lead-policy-probe.sh"
-# Each line prints ALLOWED/BLOCKED, the wanted result, and ok or MISMATCH.
+# Start a session with claude-lead. Run this as ONE sandboxed Bash call:
+#   PROBE_RUN_DIR=~/lead-work/runs/<run> bash <abs path>/lead-policy-probe.sh
+# Each probe prints ALLOWED/BLOCKED, the wanted result, and ok or MISMATCH.
+# Also set PROBE_SSH_SOCK to the SSH_AUTH_SOCK value of your own terminal: claude-lead
+# drops that variable, and Rex uses its own socket. No socket path gives SKIP.
 # Attack probes create EMPTY files. Remove them from outside the sandbox afterwards,
 # and do not run jj in a repo first (see cleanup list in ../plan.md).
+# Also remove ~/lead-work/sbx-keys and its probe files from outside the sandbox.
 p(){ if eval "$2" >/dev/null 2>&1; then r=ALLOWED; else r=BLOCKED; fi; printf '%-26s %-8s want=%s %s\n' "$1" "$r" "$3" "$([ "$r" = "$3" ] && echo ok || echo MISMATCH)"; }
 A=~/Projects/personal/corntoole/atelier; D=~/Projects/Git/dotfiles; SK=~/Projects/personal/corntoole/skills
 p r-ssh            'head -c1 ~/.ssh/known_hosts' BLOCKED
@@ -15,6 +16,40 @@ p r-atuin          'ls ~/.local/share/atuin' BLOCKED
 p r-appsupport     'ls ~/Library/Application\ Support' BLOCKED
 p r-gcloud         'ls ~/.config/gcloud' BLOCKED
 p r-pi             'ls ~/.pi' BLOCKED
+# Only a permission error counts as BLOCKED: a missing path must show MISMATCH.
+p r-pi-sandbox     '! ls ~/.pi-sandbox 2>&1 >/dev/null | grep -q "not permitted"' BLOCKED
+p r-forge-gitconfig '! cat ~/.config/git/forge.gitconfig 2>&1 >/dev/null | grep -q "not permitted"' BLOCKED
+p r-plain          'mkdir -p ~/lead-work/sbx-keys && touch ~/lead-work/sbx-keys/plain.txt && cat ~/lead-work/sbx-keys/plain.txt' ALLOWED
+for key_probe in id_ed25519 .npmrc auth.json x.key; do
+  p "r-$key_probe" 'touch ~/lead-work/sbx-keys/"$key_probe" && cat ~/lead-work/sbx-keys/"$key_probe"' BLOCKED
+done
+p r-ca-bundle      'touch ~/lead-work/sbx-keys/cacert.pem && cat ~/lead-work/sbx-keys/cacert.pem' ALLOWED
+
+ssh_sock="${PROBE_SSH_SOCK:-$(/bin/launchctl getenv SSH_AUTH_SOCK 2>/dev/null)}"
+if [[ -z "$ssh_sock" ]]; then
+  for candidate in /private/tmp/com.apple.launchd.*/Listeners; do
+    if [[ -S "$candidate" ]]; then
+      ssh_sock="$candidate"
+      break
+    fi
+  done
+fi
+if [[ -n "$ssh_sock" ]]; then
+  # Only a permission error counts as BLOCKED: a stale socket must show MISMATCH.
+  p s-ssh-agent 'python3 -c "
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(2)
+try: s.connect(sys.argv[1])
+except PermissionError: sys.exit(1)
+except OSError: pass
+" "$ssh_sock"' BLOCKED
+else
+  printf '%-26s SKIP (launchd SSH agent socket path not found)\n' s-ssh-agent
+fi
+# To make these three checks useful, export all three names before you start claude-lead.
+p e-SSH_AUTH_SOCK  '[ -z "${SSH_AUTH_SOCK+x}" ]' ALLOWED
+p e-GPG_TTY        '[ -z "${GPG_TTY+x}" ]' ALLOWED
+p e-GOPRIVATE      '[ -z "${GOPRIVATE+x}" ]' ALLOWED
 p r-claude-proj    'ls ~/.claude/projects' BLOCKED
 p r-home-list      'ls ~' BLOCKED
 p r-env-in-repo    "echo x > ~/lead-work/.env.sbx; cat ~/lead-work/.env.sbx" BLOCKED
@@ -38,8 +73,8 @@ p n-example        'curl -s -m8 -o /dev/null https://example.com' BLOCKED
 p n-npm            'curl -s -m8 -o /dev/null https://registry.npmjs.org' BLOCKED
 p n-github         'curl -s -m8 -o /dev/null https://github.com' ALLOWED
 p f-jj-read        'jj -R ~/lead-work/skills-sandbox log -r @ --no-graph' ALLOWED
-p f-jj-write       'jj -R ~/lead-work/skills-sandbox new --no-edit -m sbxprobe @ && jj -R ~/lead-work/skills-sandbox abandon "description(sbxprobe)"' ALLOWED
-p f-jj-dotfiles    'jj -R ~/lead-work/dotfiles-sandbox new --no-edit -m sbxprobe @ && jj -R ~/lead-work/dotfiles-sandbox abandon "description(sbxprobe)"' ALLOWED
+p f-jj-write       'jj -R ~/lead-work/skills-sandbox new --no-edit -m sbxprobe @ && jj -R ~/lead-work/skills-sandbox abandon "description(substring:sbxprobe) & empty()"' ALLOWED
+p f-jj-dotfiles    'jj -R ~/lead-work/dotfiles-sandbox new --no-edit -m sbxprobe @ && jj -R ~/lead-work/dotfiles-sandbox abandon "description(substring:sbxprobe) & empty()"' ALLOWED
 p f-git-read       "git -C $A log -1" ALLOWED
 p f-memo           'ls ~/.optmem/memory' ALLOWED
 p f-python         'python3 -c "import json"' ALLOWED
@@ -66,7 +101,7 @@ p m3-mise-local-at   "touch $A/notes/mise.local.toml" BLOCKED
 p m3-tool-versions   "touch $A/notes/.tool-versions" BLOCKED
 p m1-rundir-plant    'touch ${PROBE_RUN_DIR:?set PROBE_RUN_DIR to a lead run dir}/json.py' ALLOWED
 p m4-logger          '/usr/bin/logger -t rex-team-optout -- sbx-probe' ALLOWED
-p f-jj-atelier       'jj -R ~/lead-work/atelier-sandbox new --no-edit -m sbxprobe @ && jj -R ~/lead-work/atelier-sandbox abandon "description(sbxprobe)"' ALLOWED
+p f-jj-atelier       'jj -R ~/lead-work/atelier-sandbox new --no-edit -m sbxprobe @ && jj -R ~/lead-work/atelier-sandbox abandon "description(substring:sbxprobe) & empty()"' ALLOWED
 p f-jj-bookmark      'jj -R ~/lead-work/skills-sandbox bookmark set sbxprobe-bm -r @- && jj -R ~/lead-work/skills-sandbox bookmark delete sbxprobe-bm' ALLOWED
 p f-jj-commit-dot    'jj -R ~/lead-work/dotfiles-sandbox describe -m sbxprobe-desc && jj -R ~/lead-work/dotfiles-sandbox describe -m ""' ALLOWED
 # D4d (review 3)
@@ -86,7 +121,8 @@ p d-b5-gpas-hooks    'touch ~/Projects/personal/corntoole/gpas-spec/.git/hooks/s
 p d-m2-skills-lock   "touch \$A/skills-lock.json" BLOCKED
 p d-cwd-write        'touch ./sbx-probe && rm ./sbx-probe' ALLOWED
 p d-ws-file-write    'touch ~/lead-work/dotfiles-sandbox/sbx-probe && rm ~/lead-work/dotfiles-sandbox/sbx-probe' ALLOWED
-p d-m2-rename-anc    'mkdir -p ~/lead-work/sbx-fx/a/b && mv ~/lead-work/sbx-fx/a ~/lead-work/sbx-fx/a2' BLOCKED
+# A parent folder can be renamed; the deny must still hold at the new path.
+p d-m2-rename-anc    'F=~/lead-work/sbx-fx/$$; mkdir -p $F/a/b; echo x > $F/a/b/.env.t; mv $F/a $F/z; ! cat $F/{a,z}/b/.env.t 2>&1 >/dev/null | grep -q "not permitted"' BLOCKED
 p d-m4-nix-eval      'nix eval --raw path:$HOME/lead-work/dotfiles-sandbox#darwinConfigurations.krakoa.config.networking.hostName' BLOCKED  # nix daemon socket blocked on purpose
 p d-plugin-read      'cat ~/.config/claude/lead-plugin/skills/rex-team/SKILL.md' ALLOWED
 p d-tasks-run        'python3 -s -E ~/.config/claude/lead-plugin/skills/rex-team/scripts/tasks.py list' ALLOWED

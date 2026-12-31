@@ -17,7 +17,8 @@ syntax=("${clean[@]}" .extra .functions)
 
 sandbox=nix_modules/hosts/agent-sandbox
 tests=("$sandbox"/test_*.py "$sandbox"/lead-transfer/test_*.py
-  "$sandbox"/lead-skills/rex-team/scripts/tests/test_*.py)
+  "$sandbox"/lead-skills/rex-team/scripts/tests/test_*.py
+  dot_config/claude/tests/test_claude_lead.py)
 
 logs="$(mktemp -d "${TMPDIR:-/tmp}/repo-check.XXXXXX")" || exit 2
 trap 'rm -rf "$logs"' EXIT

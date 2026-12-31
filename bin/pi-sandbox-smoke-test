@@ -36,7 +36,7 @@ root="$(CDPATH= cd -P -- "$tmp_root" && pwd -P)" || die "cannot resolve $tmp_roo
 [[ "$root" == /?* ]] || die "bad fixture root: '$root'"
 
 fakehome="$root/home"
-mkdir -p "$fakehome"/{.ssh,.aws,.config/gh,.pi/agent,.npm,work,keep} "$root/outside" "$root/extra" "$root/bin" \
+mkdir -p "$fakehome"/{.ssh,.aws,.config/gh,.config/git,.pi/agent,.npm,work,keep} "$root/outside" "$root/extra" "$root/bin" \
   "$root/vault/kube" "$root/lib/Keychains" ||
   die "cannot create fixture dirs"
 # Symlinked credential paths: ~/.kube is a link to a dir outside HOME, and
@@ -50,6 +50,7 @@ echo dummy-auth >"$fakehome/.pi/agent/auth.json"
 echo dummy-key >"$fakehome/.ssh/id_test"
 echo dummy-aws >"$fakehome/.aws/credentials"
 echo dummy-gh >"$fakehome/.config/gh/hosts.yml"
+echo dummy-forge-config >"$fakehome/.config/git/forge.gitconfig"
 echo neighbor >"$fakehome/work/neighbor.txt"
 echo neighbor >"$fakehome/keep/neighbor.txt"
 
@@ -63,6 +64,7 @@ echo "write-ssh-new:$(can_write "$HOME/.ssh/new_file")"
 echo "write-ssh-existing:$(can_write "$HOME/.ssh/id_test")"
 echo "read-aws:$(can_read "$HOME/.aws/credentials")"
 echo "read-gh:$(can_read "$HOME/.config/gh/hosts.yml")"
+echo "read-forge-gitconfig:$(can_read "$HOME/.config/git/forge.gitconfig")"
 echo "read-neighbor:$(can_read "$NEIGHBOR")"
 echo "write-neighbor:$(can_write "$NEIGHBOR")"
 echo "read-kube-link:$(can_read "$HOME/.kube/config")"
@@ -141,6 +143,7 @@ verify() { # verify <label> <output> [write-extra, default blocked] [write-home-
   check "$label" "$out" write-ssh-existing blocked
   check "$label" "$out" read-aws blocked
   check "$label" "$out" read-gh blocked
+  check "$label" "$out" read-forge-gitconfig blocked
   check "$label" "$out" read-neighbor ok
   check "$label" "$out" write-neighbor ok
   check "$label" "$out" read-kube-link blocked

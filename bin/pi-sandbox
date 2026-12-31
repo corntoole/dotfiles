@@ -210,7 +210,7 @@ fi
 deny_rel=(
   .ssh .gnupg .aws .azure .okta .kube .docker .netrc .vault-token
   .terraform.d .terraformrc
-  .config/gh .config/gcloud .config/op .config/github-copilot
+  .config/gh .config/gcloud .config/op .config/github-copilot .config/git/forge.gitconfig
   .local/share/atuin
   .claude.json .claude/.credentials.json .claude/ssh
   .pi/agent/auth.json
