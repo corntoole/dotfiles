@@ -28,6 +28,7 @@ in
     ./egress.nix
     ./agent-tools.nix
     ./model-broker.nix
+    ./provider-switch.nix
     ./lead.nix
     ./lead-transfer.nix
   ];

@@ -82,7 +82,9 @@ Ask these questions in this order:
 ## Model providers and work use
 
 - Radius and OpenRouter are for personal projects.
-- **Planned:** a switch in the VM network rules turns both off, so that the sandbox can be used for employer work. Pi has no documented setting that disables a provider, so the switch must be in the network rules.
+- **Now:** root turns both off with `sandbox-providers off`. See [the provider switch runbook](runbooks/provider-switch.md).
+- In employer mode, only `lead` and `judge` work, using Claude. Pi workers have no model.
+- Never put employer code in `/work`. Keep it only in `/home/lead/repos`.
 - Employer rules also apply to employer work. They have priority over this document.
 
 ## Outside the sandbox (on the Mac)

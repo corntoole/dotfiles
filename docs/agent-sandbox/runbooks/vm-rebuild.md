@@ -122,8 +122,8 @@ Do this step only when the pins in `agent-tools.nix` changed.
 
 ### Step 6: Check the result
 
-Before the checks: if the VM has no Radius key (a new VM, or the first switch
-with the model broker), do [model-broker.md](model-broker.md).
+Before the checks, check the [provider mode](provider-switch.md).
+If personal providers are on and there is no Radius key, follow [model-broker.md](model-broker.md).
 
 1. Make sure that no unit failed. The output shows 0 units.
 
@@ -139,10 +139,13 @@ with the model broker), do [model-broker.md](model-broker.md).
 
 3. In the VM lead session, run the lead probe,
    `docs/agent-sandbox/probes/vm-lead-probe.sh`. The last line shows `fail=0`.
-4. Start one Pi worker with a provider/model name. The worker answers. Refer
-   to section 5.
+4. If personal providers are on, start one Pi worker with a provider/model
+   name. The worker answers. Refer to section 5.
 
 ## 4. Rollback
+
+WARNING: A rollback to a generation without the switch turns the personal
+providers on again.
 
 1. Go back to the previous generation:
 

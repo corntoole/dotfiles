@@ -9,6 +9,7 @@
 # Only agent may connect to the model broker (127.0.0.1:940).
 let
   broker = import ./model-broker-ports.nix;
+  personalHosts = { openrouter = "openrouter.ai"; radius = "radius.pi.dev"; };
   agentUid = 501;
   agentHosts = [
     # No Radius hosts: agent uses the model broker (model-broker.nix). With
@@ -16,7 +17,7 @@ let
     "api.anthropic.com"
     # No Claude login hosts: agent has no Claude login since C5 (judges run
     # as `judge`, review C4 M2).
-    "openrouter.ai"
+    personalHosts.openrouter
     "registry.npmjs.org"
     "pypi.org"
     "files.pythonhosted.org"
@@ -49,7 +50,7 @@ let
     # agent-install-tools run only (user approval), then remove it.
   ];
   # The model broker holds the Radius key (model-broker.nix).
-  brokerHosts = [ "radius.pi.dev" ];
+  brokerHosts = [ personalHosts.radius ];
   roles = [
     { name = "agent"; uid = agentUid; port = 3128; hosts = agentHosts; }
     { name = "lead"; uid = 1001; port = 3129; hosts = leadHosts; }
@@ -62,6 +63,9 @@ in
 
 let
   sslDir = "/var/lib/squid-ssl";
+  modeFile = "/run/squid-providers/mode.conf";
+  offRule = "http_access deny personal_providers";
+  onRule = "# Personal providers on";
   allHosts = lib.unique (lib.concatMap (r: r.hosts) roles);
   ports = map (r: r.port) roles;
   forRoles = f: lib.concatMapStrings f roles;
@@ -111,6 +115,8 @@ let
     http_access deny manager
     http_access deny !agent_local
     http_access deny ip_literal
+    acl personal_providers dstdomain -n ${lib.concatStringsSep " " (builtins.attrValues personalHosts)}
+    include ${modeFile}
     ${forRoles (r: ''
     http_access allow CONNECT SSL_ports ${r.name}_port ${r.name}_dst
     '')}
@@ -120,6 +126,7 @@ let
     '')}
     http_access deny all
 
+    shutdown_lifetime 2 seconds
     cache deny all
 
     cache_log       stdio:/var/log/squid/cache.log
@@ -160,10 +167,15 @@ in
       openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=t \
         -keyout d/key.pem -out d/cert.pem 2>/dev/null
       sed -e "s#${sslDir}#$PWD/d#g" \
+          -e "s#${modeFile}#$PWD/mode.conf#g" \
           -e "/^cache_effective_user/d" \
           -e "s#^pid_filename.*#pid_filename $PWD/p#" \
           ${pkgs.writeText "squid.conf" squidConf} > c
-      ${config.services.squid.package}/bin/squid -k parse -f c
+      for rule in ${lib.escapeShellArgs [ onRule offRule ]}; do
+        printf '%s\n' "$rule" > mode.conf
+        ${config.services.squid.package}/bin/squid -k parse -f c
+        echo "Parsed: $rule"
+      done
       touch $out
     '')
   ];
@@ -187,8 +199,23 @@ in
       chmod 0600 ${sslDir}/key.pem ${sslDir}/cert.pem
     '';
   };
-  systemd.services.squid.requires = [ "squid-ssl-cert.service" ];
-  systemd.services.squid.after = [ "squid-ssl-cert.service" ];
+  systemd.services.squid = {
+    requires = [ "squid-ssl-cert.service" ];
+    after = [ "squid-ssl-cert.service" ];
+    serviceConfig = {
+      RuntimeDirectory = "squid-providers";
+      RuntimeDirectoryMode = "0755";
+    };
+    # Run before the NixOS module initializes Squid with this config.
+    preStart = lib.mkBefore ''
+      if [ -e /var/lib/sandbox-providers/off ]; then
+        printf '%s\n' ${lib.escapeShellArg offRule} > ${modeFile}
+      else
+        printf '%s\n' ${lib.escapeShellArg onRule} > ${modeFile}
+      fi
+      chmod 0644 ${modeFile}
+    '';
+  };
 
   networking.nftables.enable = true;
   networking.nftables.tables.agent-egress = {

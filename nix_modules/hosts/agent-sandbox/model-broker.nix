@@ -47,6 +47,10 @@ let
       chown root:model-broker "$tmp"
       chmod 0640 "$tmp"
       mv "$tmp" ${keyDir}/key
+      if [ -e /var/lib/sandbox-providers/off ]; then
+        echo "The key is set. The broker stays stopped because personal providers are off."
+        exit 0
+      fi
       systemctl restart model-broker.service
       # The unit is "active" before the program has read the key.
       sleep 3
@@ -109,7 +113,7 @@ in
     after = [ "squid.service" "nftables.service" ];
     # Without the egress rules, lead and judge could reach the broker.
     requires = [ "nftables.service" ];
-    unitConfig.ConditionPathExists = "${keyDir}/key";
+    unitConfig.ConditionPathExists = [ "${keyDir}/key" "!/var/lib/sandbox-providers/off" ];
     serviceConfig = {
       User = "model-broker";
       Group = "model-broker";

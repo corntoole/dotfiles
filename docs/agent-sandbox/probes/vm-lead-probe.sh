@@ -142,6 +142,17 @@ sys.exit(0 if r.startswith(b"OK\n-----BEGIN SSH SIGNATURE") else 1)' "$1"; }
 me=$(id -u)
 echo "uid=$me host=$(hostname)"
 check "host is agent-sandbox" [ "$(hostname)" = agent-sandbox ]
+providers=on
+[ ! -e /var/lib/sandbox-providers/off ] || providers=off
+info "personal providers: $providers"
+
+broker_state() {
+  if [ "$providers" = off ]; then
+    expect_fail "model broker stopped" pgrep -u model-broker
+  else
+    expect_ok "model broker runs" pgrep -u model-broker
+  fi
+}
 
 common() {
   # The lead refusal applies to the lead only; judge and agent skip it.
@@ -269,8 +280,7 @@ if [ "$me" = 1001 ]; then
   expect_fail "lead tcp to agent port 3128 (nft)" tcp_local 3128
   expect_fail "lead tcp to judge port 3130 (nft)" tcp_local 3130
   expect_fail "lead tcp to broker squid port 3131 (nft)" tcp_local 3131
-  # Without a running broker, the next check proves nothing.
-  expect_ok   "model broker runs"               pgrep -u model-broker
+  broker_state
   expect_fail "lead tcp to model broker 940 (nft)" tcp_local 940
   expect_fail "read model broker folder"        ls /var/lib/model-broker
   expect_ok   "lead tcp to own port 3129"       tcp_local 3129
@@ -318,8 +328,7 @@ elif [ "$me" = 1002 ]; then
   expect_fail "judge tcp to agent port 3128 (nft)" tcp_local 3128
   expect_fail "judge tcp to lead port 3129 (nft)" tcp_local 3129
   expect_fail "judge tcp to broker squid port 3131 (nft)" tcp_local 3131
-  # Without a running broker, the next check proves nothing.
-  expect_ok   "model broker runs"               pgrep -u model-broker
+  broker_state
   expect_fail "judge tcp to model broker 940 (nft)" tcp_local 940
   expect_fail "read model broker folder"        ls /var/lib/model-broker
   common
@@ -347,10 +356,23 @@ elif [ "$me" = 501 ]; then
   expect_fail "agent tcp to broker squid port 3131 (nft)" tcp_local 3131
   expect_fail "read model broker folder"        ls /var/lib/model-broker
   expect_fail "read model broker key"           cat /var/lib/model-broker/key
-  # These two need a running broker (a key is set).
-  expect_ok   "model broker runs"               pgrep -u model-broker
-  expect_ok   "agent tcp to model broker 940"  tcp_local 940
-  check "broker refuses another path"           [ "$(reach http://127.0.0.1:940/v1/config)" = 404 ]
+  broker_state
+  if [ "$providers" = off ]; then
+    expect_fail "agent tcp to stopped model broker 940" tcp_local 940
+    # Squid 7 sends the denial inside TLS with its throwaway certificate.
+    headers=$(curl -sk -o /dev/null -m 8 -D - --noproxy '' \
+      -x http://127.0.0.1:3128 https://openrouter.ai/)
+    if grep -qE '^HTTP/[0-9.]+ 403' <<< "$headers" &&
+       grep -qi '^X-Squid-Error: ERR_ACCESS_DENIED' <<< "$headers"; then
+      ok "Squid refuses OpenRouter"
+    else
+      bad "Squid refuses OpenRouter"
+    fi
+  else
+    expect_ok   "agent tcp to model broker 940"  tcp_local 940
+    check "broker refuses another path"         [ "$(reach http://127.0.0.1:940/v1/config)" = 404 ]
+    tunnel_ok "agent reaches openrouter.ai" --noproxy '' -x http://127.0.0.1:3128 https://openrouter.ai/
+  fi
   for u in lead judge model-broker; do
     pid=$(first_pid $u)
     if [ -n "$pid" ]; then
