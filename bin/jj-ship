@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+#
+# jj-ship: commit, sign and push the working copy of a jj repo.
+# It stops before any write to the repo if BOOKMARK or BOOKMARK@REMOTE is not
+# below @. A push from a stale working copy can remove commits from the remote.
+# Usage: jj-ship [-n] [-r REMOTE] [-b BOOKMARK] MESSAGE_FILE [PATH...]
+#   -n  fetch and check only
+set -euo pipefail
+
+usage() {
+  echo "usage: jj-ship [-n] [-r REMOTE] [-b BOOKMARK] MESSAGE_FILE [PATH...]" >&2
+  exit 2
+}
+die() {
+  echo "jj-ship: $*" >&2
+  exit 1
+}
+
+remote=origin bookmark=main check_only=0
+while getopts 'nr:b:' opt; do
+  case "$opt" in
+    n) check_only=1 ;;
+    r) remote="$OPTARG" ;;
+    b) bookmark="$OPTARG" ;;
+    *) usage ;;
+  esac
+done
+shift $((OPTIND - 1))
+[[ $# -ge 1 && -f "$1" ]] || usage
+msg_file="$1"
+shift
+
+root="$(jj root)"
+jj git fetch --remote "$remote"
+
+for ref in "$bookmark" "$bookmark@$remote"; do
+  found="$(jj log --no-graph -r "$ref & ::@-" -T commit_id)"
+  [[ -n "$found" ]] || die "$ref is not below @. Run: jj rebase -b @ --onto $bookmark@$remote"
+done
+[[ -n "$(jj diff --summary "$@")" ]] || die "no changes to commit"
+
+if ((check_only)); then
+  echo "jj-ship: check passed. Changes to commit:"
+  jj diff --summary "$@"
+  exit 0
+fi
+
+tmp="$(mktemp "${TMPDIR:-/tmp}/jj-ship.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+cp "$msg_file" "$tmp"
+add_signoff_msg.sh "$tmp"
+
+jj commit -m "$(cat "$tmp")" "$@"
+jj bookmark set "$bookmark" -r @-
+jj sign -r "$bookmark@$remote..$bookmark"
+
+# dotfiles-scan reads git, so it works only in a colocated repo.
+if [[ -e "$root/.git" ]]; then
+  dotfiles-scan "$root" || die "scan failed. The commit is local and not pushed."
+else
+  echo "jj-ship: not colocated, no scan."
+fi
+
+jj git push --remote "$remote" -b "$bookmark"

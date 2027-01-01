@@ -9,7 +9,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 
 # .extra and .functions still have old shellcheck errors, so they get only
 # the syntax check.
-clean=(bin/dotfiles-scan bin/nix-switch bin/pi-sandbox bin/pi-sandbox-smoke-test bin/repo-check
+clean=(bin/dotfiles-scan bin/jj-ship bin/nix-switch bin/pi-sandbox bin/pi-sandbox-smoke-test bin/repo-check
   bootstrap.sh .aliases .bash_profile .exports
   dot_config/claude/claude-lead dot_config/claude/claude-nosandbox
   dot_config/claude/lead-vm)

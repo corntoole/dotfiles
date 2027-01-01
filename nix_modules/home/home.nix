@@ -77,6 +77,10 @@ in
       source = ../../bin/dotfiles-scan;
       executable = true;
     };
+    ".local/bin/jj-ship" = {
+      source = ../../bin/jj-ship;
+      executable = true;
+    };
     ".local/bin/pi-sandbox" = {
       source = ../../bin/pi-sandbox;
       executable = true;
