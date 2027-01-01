@@ -14,9 +14,13 @@ let
   log = "${home}/Library/Logs/optchatd.log";
   model = "mlx-community/gemma-4-26b-a4b-it-6bit";
   backupTarget = "${home}/Backups/optchat";
+  # A Unix socket, not a TCP port: OrbStack forwards a server in a VM to the
+  # Mac localhost, so a sandbox worker could take the port and get the Notes.
+  modelSocket = "${home}/.optchat/model.sock";
   optchatConfig = (pkgs.formats.toml { }).generate "optchat-config.toml" {
     compactor = {
-      base_url = "http://127.0.0.1:8765/v1";
+      base_url = "http://localhost/v1";
+      socket = modelSocket;
       inherit model;
       view_bytes = 16000;
       tries = 8;
@@ -26,10 +30,15 @@ let
   };
   modelServer = pkgs.writeShellScript "mneme-model-server" ''
     export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
+    export MLX_VLM_PRELOAD_MODEL=${lib.escapeShellArg model}
+    # Only the user may create or open the socket.
+    umask 077
+    ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArg "${home}/.optchat"}
+    ${pkgs.coreutils}/bin/chmod 700 ${lib.escapeShellArg "${home}/.optchat"}
     exec ${pkgs.uv}/bin/uvx --python ${python} --no-python-downloads \
       --exclude-newer 2026-11-28T00:00:00Z --from mlx-vlm==0.7.12 \
-      mlx_vlm.server --model ${lib.escapeShellArg model} --host 127.0.0.1 \
-      --port 8765 --log-level WARNING
+      uvicorn mlx_vlm.server:app --uds ${lib.escapeShellArg modelSocket} \
+      --log-level warning
   '';
   backupScript = pkgs.writeText "mneme-backup.py" (builtins.readFile ./mneme-backup.py);
   backup = pkgs.writeShellScript "mneme-backup" ''

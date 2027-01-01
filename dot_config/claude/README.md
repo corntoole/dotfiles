@@ -38,7 +38,9 @@ not change the settings file. If the mneme helper fails, Claude does not start.
 
 `optchatd` can operate without a model server. To start the local model server,
 run `~/.local/bin/mneme-model-server`. The first run can download Python packages.
-The model files must be in the local cache.
+The model files must be in the local cache. The server listens on the socket
+`~/.optchat/model.sock`, not on a TCP port: OrbStack makes a port of a virtual
+machine visible on the Mac.
 
 The backup runs daily at 12:30. To start it now, run `~/.local/bin/mneme-backup`.
 The backup stops `optchatd` if it is active and starts it again after the backup.

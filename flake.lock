@@ -256,11 +256,11 @@
     "mneme": {
       "flake": false,
       "locked": {
-        "lastModified": 1798839919,
-        "narHash": "sha256-dXbWd+b0+4FSaF3uWEXR+cBmGkDVfxm2OH8xDYXzhF0=",
+        "lastModified": 1798841278,
+        "narHash": "sha256-vXcOoiEHwe6xbOwrU8UaVmge2GHXeFk35jNXaIvaQPs=",
         "ref": "refs/heads/main",
-        "rev": "9ec601bf7cec7ff33d226f549633046bb3915c26",
-        "revCount": 42,
+        "rev": "48d1b3487ce0ce6c606d846d3f8fad53e94615b1",
+        "revCount": 43,
         "type": "git",
         "url": "https://tangled.org/corntoole.tngl.sh/mneme"
       },
