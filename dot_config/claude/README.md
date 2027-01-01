@@ -36,6 +36,16 @@ To use mneme for a lead session, run `claude-lead --optchat`. Put `--optchat`
 before `--`. The launcher adds the mneme hooks to the sandbox settings. It does
 not change the settings file. If the mneme helper fails, Claude does not start.
 
+`optchatd` can operate without a model server. To start the local model server,
+run `~/.local/bin/mneme-model-server`. The first run can download Python packages.
+The model files must be in the local cache.
+
+The backup runs daily at 12:30. To start it now, run `~/.local/bin/mneme-backup`.
+The backup stops `optchatd` if it is active and starts it again after the backup.
+The archives go in `~/Backups/optchat`. To restore an archive, use a Python
+interpreter that can import `optchat`. Run
+`python -m optchat.restore ARCHIVE NEWDIR`. Use a new directory for `NEWDIR`.
+
 ## What the policy does
 
 - **Reads:** the Bash sandbox denies reads in `~` by default. Exceptions include
