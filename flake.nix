@@ -24,12 +24,17 @@
       url = "github:numtide/llm-agents.nix";
       inputs.nixpkgs.follows = "nixpkgs-fast";
     };
+    # `tangled` CLI, built from source. Used on the personal host only.
+    tangled = {
+      url = "git+https://tangled.org/tangled.org/core";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # Identity values that are not public, from a private repo. Without access,
     # use: --override-input private path:./private-stub
     private.url = "git+ssh://git@github.com/corntoole/dotfiles-private";
   };
 
-  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex, nixpkgs-fast, llm-agents, private }:
+  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex, nixpkgs-fast, llm-agents, private, tangled }:
   let
     configuration = { ... }: {
       # Necessary for using flakes on this system.
@@ -108,7 +113,12 @@
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
             home-manager.verbose = true;
-            home-manager.users.corntoole.imports = [ homeconfig ./nix_modules/home/services.nix ];
+            home-manager.users.corntoole.imports = [
+              homeconfig
+              ./nix_modules/home/services.nix
+              tangled.homeManagerModules.cli
+              { programs.tangled.enable = true; }
+            ];
             home-manager.backupFileExtension = "backup";
           }
         ];
