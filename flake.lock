@@ -253,6 +253,22 @@
         "type": "github"
       }
     },
+    "mneme": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798837645,
+        "narHash": "sha256-jrOnTpf6pKjacpzDL9OE5tPvFbtVi9NAxN7HB2wMwBg=",
+        "ref": "refs/heads/main",
+        "rev": "ea8e0d6f1f2531cd4f1ab9b3508d9df6eb814e8b",
+        "revCount": 41,
+        "type": "git",
+        "url": "https://tangled.org/corntoole.tngl.sh/mneme"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://tangled.org/corntoole.tngl.sh/mneme"
+      }
+    },
     "nix-darwin": {
       "inputs": {
         "nixpkgs": [
@@ -406,6 +422,7 @@
       "inputs": {
         "home-manager": "home-manager",
         "llm-agents": "llm-agents",
+        "mneme": "mneme",
         "nix-darwin": "nix-darwin",
         "nixpkgs": "nixpkgs",
         "nixpkgs-fast": "nixpkgs-fast",

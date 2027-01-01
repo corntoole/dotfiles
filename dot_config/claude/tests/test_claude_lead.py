@@ -100,6 +100,67 @@ class ClaudeLeadTest(unittest.TestCase):
             *args,
         ])
 
+    def install_optchat_helper(self, parts=None):
+        helper = self.home / ".local/bin/optchat-claude"
+        helper.parent.mkdir(parents=True)
+        helper.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "assert sys.argv[1:] == ['--print-parts']\n"
+            "assert 'FAKE_TOKEN' not in os.environ\n"
+            + ("sys.exit(1)\n" if parts is None else f"print({json.dumps(parts)!r})\n"),
+            encoding="utf-8",
+        )
+        helper.chmod(0o700)
+
+    def test_optchat_after_separator_is_passed_through_without_enabling_it(self):
+        data = self.output(self.launch("--", "--optchat"))
+        self.assertEqual(data["argv"], [
+            "--setting-sources", "user", "--settings", str(self.settings),
+            "--plugin-dir", str(self.plugin), "--append-system-prompt-file", str(self.rules),
+            "--", "--optchat",
+        ])
+
+    def test_optchat_appends_hooks_and_preserves_sandbox_settings(self):
+        original = json.loads(self.settings.read_text(encoding="utf-8"))
+        existing_hook = {"hooks": [{"type": "command", "command": "existing"}]}
+        new_hook = {"hooks": [{"type": "command", "command": "optchat"}]}
+        original["hooks"] = {"SessionStart": [existing_hook], "Stop": [existing_hook]}
+        original_text = json.dumps(original)
+        self.settings.write_text(original_text, encoding="utf-8")
+        servers = {"optchat": {"command": "optchat-claude"}}
+        instructions = "Use optchat.\nSecond line.\n"
+        self.install_optchat_helper({
+            "mcpServers": servers,
+            "hooks": {"SessionStart": [new_hook], "SessionEnd": [new_hook]},
+            "instructions": instructions,
+        })
+        args = self.output(self.launch("-p", "--optchat", "--", "--optchat", extra={"FAKE_TOKEN": "dummy"}))["argv"]
+        self.assertEqual(json.loads(args[args.index("--settings") + 1]), {
+            **original, "hooks": {
+                "SessionStart": [existing_hook, new_hook], "Stop": [existing_hook], "SessionEnd": [new_hook],
+            },
+        })
+        self.assertEqual(self.settings.read_text(encoding="utf-8"), original_text)
+        mcp = args.index("--mcp-config")
+        self.assertEqual(json.loads(args[mcp + 1]), {"mcpServers": servers})
+        self.assertTrue(args[mcp + 2].startswith("--"))
+        self.assertNotIn("--append-system-prompt-file", args)
+        self.assertEqual(args.count("--append-system-prompt"), 1)
+        prompt = args[args.index("--append-system-prompt") + 1]
+        self.assertTrue(prompt.startswith(self.rules.read_text(encoding="utf-8")))
+        self.assertTrue(prompt.endswith(instructions))
+        self.assertEqual(args[args.index("--system-prompt-snapshot") + 1], "off")
+        self.assertEqual(args[-3:], ["-p", "--", "--optchat"])
+        self.assertEqual(args.count("--optchat"), 1)
+
+    def test_optchat_helper_failure_stops_launch(self):
+        self.install_optchat_helper()
+        result = self.launch("--optchat")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("optchat-claude --print-parts", result.stderr)
+
     def test_secret_names_reported_but_values_never_leave(self):
         names = """
             FAKE_TOKEN REX_FAKE_TOKEN XDG_fake_toKen_file ATUIN_SECRET_SETTING
@@ -165,7 +226,8 @@ class ClaudeLeadTest(unittest.TestCase):
         with_value = """
             --settings --setting-sources --add-dir --permission-mode --allowedTools
             --allowed-tools --mcp-config --plugin-dir --agents --system-prompt
-            --system-prompt-file --append-system-prompt --append-system-prompt-file
+            --system-prompt-file --system-prompt-snapshot
+            --append-system-prompt --append-system-prompt-file
         """.split()
         flags = [*with_value, *(f"{flag}=fixture" for flag in with_value),
                  "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"]

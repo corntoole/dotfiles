@@ -30,6 +30,12 @@ Why:
 - The atelier `.claude/settings.json` link to the same policy is only a backstop for
   a plain `claude` started in atelier.
 
+## Session memory on krakoa
+
+To use mneme for a lead session, run `claude-lead --optchat`. Put `--optchat`
+before `--`. The launcher adds the mneme hooks to the sandbox settings. It does
+not change the settings file. If the mneme helper fails, Claude does not start.
+
 ## What the policy does
 
 - **Reads:** the Bash sandbox denies reads in `~` by default. Exceptions include

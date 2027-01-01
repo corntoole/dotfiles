@@ -22,15 +22,26 @@ die() { echo "claude-lead: $*" >&2; exit 2; }
 [[ -f "$plugin/.claude-plugin/plugin.json" && -f "$plugin/skills/rex-team/SKILL.md" ]] || die "lead plugin missing: $plugin"
 [[ -f "$rules" ]] || die "atelier rules missing: $rules"
 
+optchat=0
+before_separator=1
+user_args=()
 for arg in "$@"; do
   case "$arg" in
+    --) before_separator=0 ;;
+    --optchat)
+      if [[ "$before_separator" == 1 ]]; then
+        optchat=1
+        continue
+      fi ;;
     --settings|--settings=*|--setting-sources|--setting-sources=*|--add-dir|--add-dir=*|\
     --dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode|--permission-mode=*|\
     --allowedTools|--allowedTools=*|--allowed-tools|--allowed-tools=*|--mcp-config|--mcp-config=*|\
     --plugin-dir|--plugin-dir=*|--agents|--agents=*|--system-prompt|--system-prompt=*|--system-prompt-file|--system-prompt-file=*|\
-    --append-system-prompt|--append-system-prompt=*|--append-system-prompt-file|--append-system-prompt-file=*)
+    --append-system-prompt|--append-system-prompt=*|--append-system-prompt-file|--append-system-prompt-file=*|\
+    --system-prompt-snapshot|--system-prompt-snapshot=*)
       die "refusing $arg (it would change the lead policy); use claude-nosandbox --reason instead" ;;
   esac
+  user_args+=("$arg")
 done
 
 unset CLAUDE_CONFIG_DIR
@@ -76,6 +87,47 @@ if [[ -n "$dropped" ]]; then
   if [[ -t 0 && -t 2 ]]; then
     read -r -p "claude-lead: press Enter to continue " || true
   fi
+fi
+
+if [[ "$optchat" == 1 ]]; then
+  parts=$(/usr/bin/env -i ${env_args[@]+"${env_args[@]}"} "$HOME/.local/bin/optchat-claude" --print-parts) \
+    || die "optchat-claude --print-parts failed"
+
+  # Assemble argv in Python so multiline prompt text is preserved and Claude keeps stdin.
+  exec /usr/bin/env -i ${env_args[@]+"${env_args[@]}"} /usr/bin/python3 -I -c '
+import json
+import os
+import sys
+
+settings_path, plugin, rules_path, parts_json, *user_args = sys.argv[1:]
+try:
+    with open(settings_path, encoding="utf-8") as file:
+        settings = json.load(file)
+    if settings["sandbox"]["enabled"] is not True:
+        raise ValueError
+    parts = json.loads(parts_json)
+    servers, hooks, instructions = (parts[key] for key in ("mcpServers", "hooks", "instructions"))
+    if not isinstance(servers, dict) or not isinstance(hooks, dict) or not isinstance(instructions, str):
+        raise ValueError
+    merged_hooks = settings.setdefault("hooks", {})
+    if not isinstance(merged_hooks, dict):
+        raise ValueError
+    for event, entries in hooks.items():
+        existing = merged_hooks.setdefault(event, [])
+        if not isinstance(existing, list) or not isinstance(entries, list):
+            raise ValueError
+        existing.extend(entries)
+    with open(rules_path, encoding="utf-8", newline="") as file:
+        prompt = file.read() + "\n\n" + instructions
+except (OSError, KeyError, TypeError, ValueError):
+    sys.exit("claude-lead: cannot merge optchat parts with the sandbox settings and atelier rules")
+
+os.execvp("claude", [
+    "claude", "--setting-sources", "user", "--settings", json.dumps(settings),
+    "--plugin-dir", plugin, "--mcp-config", json.dumps({"mcpServers": servers}),
+    "--system-prompt-snapshot", "off", "--append-system-prompt", prompt, *user_args,
+])
+' "$settings" "$plugin" "$rules" "$parts" ${user_args[@]+"${user_args[@]}"}
 fi
 
 exec /usr/bin/env -i ${env_args[@]+"${env_args[@]}"} claude \
