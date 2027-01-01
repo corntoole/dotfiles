@@ -161,6 +161,15 @@ class ClaudeLeadTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("optchat-claude --print-parts", result.stderr)
 
+    def test_policy_path_rules_are_not_anchored_at_the_settings_file(self):
+        # In Read and Edit rules "/x" is relative to the settings source; "//x" is absolute.
+        policy = Path(__file__).resolve().parents[1] / "lead-sandbox-settings.json"
+        permissions = json.loads(policy.read_text(encoding="utf-8"))["permissions"]
+        for rules in permissions.values():
+            if isinstance(rules, list):
+                for rule in rules:
+                    self.assertNotRegex(rule, r"^(Read|Edit)\(/(?!/)")
+
     def test_secret_names_reported_but_values_never_leave(self):
         names = """
             FAKE_TOKEN REX_FAKE_TOKEN XDG_fake_toKen_file ATUIN_SECRET_SETTING

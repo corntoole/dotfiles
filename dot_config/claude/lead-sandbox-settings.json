@@ -134,12 +134,12 @@
       "Edit(**/mise.toml)",
       "Edit(**/.mise.toml)",
       "Edit(**/.envrc)",
-      "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/AGENTS.md)",
-      "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/CLAUDE.md)",
-      "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/.agents/**)",
-      "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/.claude/**)",
+      "Edit(//Users/corntoole/Projects/personal/corntoole/atelier/AGENTS.md)",
+      "Edit(//Users/corntoole/Projects/personal/corntoole/atelier/CLAUDE.md)",
+      "Edit(//Users/corntoole/Projects/personal/corntoole/atelier/.agents/**)",
+      "Edit(//Users/corntoole/Projects/personal/corntoole/atelier/.claude/**)",
       "Edit(~/.optmem/memo)",
-      "Edit(/Users/corntoole/Projects/personal/corntoole/atelier/skills-lock.json)"
+      "Edit(//Users/corntoole/Projects/personal/corntoole/atelier/skills-lock.json)"
     ]
   },
   "sandbox": {
