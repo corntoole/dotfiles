@@ -40,6 +40,11 @@ let
       uvicorn mlx_vlm.server:app --uds ${lib.escapeShellArg modelSocket} \
       --log-level warning
   '';
+  # Pi with mneme for one session. The extension comes from the store, so a
+  # session cannot change it. The session's model provider gets the Briefing.
+  piClient = pkgs.writeShellScript "optchat-pi" ''
+    exec pi -e ${lib.escapeShellArg "${mnemeSource}/pi/optchat.ts"} --optchat "$@"
+  '';
   backupScript = pkgs.writeText "mneme-backup.py" (builtins.readFile ./mneme-backup.py);
   backup = pkgs.writeShellScript "mneme-backup" ''
     exec ${python} -I -B ${backupScript} ${lib.escapeShellArgs [
@@ -55,6 +60,7 @@ in
     ".local/bin/optchat".source = wrapper "optchat" "" [ "${mnemeSource}/bin/optchat" ];
     ".local/bin/optchatd".source = daemon;
     ".local/bin/optchat-claude".source = wrapper "optchat-claude" "" [ "${mnemeSource}/bin/optchat-claude" ];
+    ".local/bin/optchat-pi".source = piClient;
   };
 
   launchd.agents.mneme-backup = {
