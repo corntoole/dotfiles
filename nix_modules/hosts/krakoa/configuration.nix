@@ -4,6 +4,9 @@
     home = "/Users/corntoole";
   };
 
+  # VPN client. The work Mac lists its VPN tools in the employer flake.
+  homebrew.casks = [ "viscosity" ];
+
   escapeHatch.entries = [
     {
       name = "libffi";

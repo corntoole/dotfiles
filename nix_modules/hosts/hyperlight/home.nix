@@ -11,4 +11,6 @@
   '');
 
   mneme.localCompactor = false;
+
+  programs.autojump.enable = true;
 }

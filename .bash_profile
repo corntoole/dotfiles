@@ -96,6 +96,11 @@ for file in ~/.{path,bash_prompt,exports,aliases,functions,extra}; do
 done
 unset file
 
+# Work settings for interactive shells. The employer flake writes this file.
+if [ -r "$HOME/.config/shell/work-interactive.sh" ]; then
+  source "$HOME/.config/shell/work-interactive.sh"
+fi
+
 # Case-insensitive globbing (used in pathname expansion)
 shopt -s nocaseglob
 

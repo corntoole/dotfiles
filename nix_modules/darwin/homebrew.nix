@@ -30,7 +30,6 @@
       "orbstack"
       #"rancher"
       "rectangle"
-      "viscosity"
       "warp"
       "zed"
       "zoom"

@@ -20,3 +20,9 @@ if [ -z "${DEVENV_ROOT:-}${IN_NIX_SHELL:-}" ]; then
   unset _d
   unset -f _path_front
 fi
+
+# Work settings for every shell, project shells too. The employer flake writes
+# this file.
+if [ -r "$HOME/.config/shell/work.sh" ]; then
+  . "$HOME/.config/shell/work.sh"
+fi
