@@ -36,9 +36,12 @@
     # Identity values that are not public, from a private repo. Without access,
     # use: --override-input private path:./private-stub
     private.url = "git+ssh://git@github.com/corntoole/dotfiles-private";
+    # Employer scripts and configs. Their repo is not named here: hyperlight
+    # replaces this stub with --override-input (bin/nix-switch).
+    work.url = "path:./work-stub";
   };
 
-  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex, nixpkgs-fast, llm-agents, private, tangled, mneme }:
+  outputs = inputs@{ self, nixpkgs, nixpkgs-sandbox, nix-darwin, home-manager, rex, nixpkgs-fast, llm-agents, private, tangled, mneme, work }:
   let
     configuration = { ... }: {
       # Necessary for using flakes on this system.
@@ -93,11 +96,19 @@
           ./nix_modules/darwin/homebrew.nix
           ./nix_modules/darwin/escape-hatch.nix
           ( globalModulesMacosArm // ( import ./nix_modules/hosts/hyperlight/configuration.nix ) )
+          ./nix_modules/hosts/hyperlight/darwin.nix
+          work.darwinModules.default
           home-manager.darwinModules.home-manager {
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
             home-manager.verbose = true;
-            home-manager.users.corneliustoole = homeconfig;
+            home-manager.extraSpecialArgs.mnemeSource = mneme;
+            home-manager.users.corneliustoole.imports = [
+              homeconfig
+              ./nix_modules/home/mneme.nix
+              ./nix_modules/hosts/hyperlight/home.nix
+              work.homeModules.default
+            ];
             home-manager.backupFileExtension = "backup";
           }
         ];

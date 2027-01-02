@@ -429,7 +429,8 @@
         "nixpkgs-sandbox": "nixpkgs-sandbox",
         "private": "private",
         "rex": "rex",
-        "tangled": "tangled"
+        "tangled": "tangled",
+        "work": "work"
       }
     },
     "rust-analyzer-src": {
@@ -553,6 +554,17 @@
         "type": "tarball",
         "url": "https://media.timeless.co/type/Timeless-Type-Family-1.094.zip"
       }
+    },
+    "work": {
+      "locked": {
+        "path": "./work-stub",
+        "type": "path"
+      },
+      "original": {
+        "path": "./work-stub",
+        "type": "path"
+      },
+      "parent": []
     }
   },
   "root": "root",

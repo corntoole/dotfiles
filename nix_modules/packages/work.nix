@@ -3,6 +3,10 @@
   environment.systemPackages = [
     pkgs.fast.copilot-cli
     pkgs.fast.gemini-cli
+    pkgs.buf
+    pkgs.cargo-binstall
+    pkgs.cfssl
+    pkgs.rustup
     pkgs.k9s
     pkgs.kail
     pkgs.kubectx

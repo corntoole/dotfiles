@@ -1,6 +1,7 @@
 { config, lib, pkgs, mnemeSource, ... }:
 
 let
+  cfg = config.mneme;
   python = lib.getExe pkgs.python3;
   wrapper = name: setup: args: pkgs.writeShellScript name ''
     ${setup}
@@ -17,7 +18,9 @@ let
   # A Unix socket, not a TCP port: OrbStack forwards a server in a VM to the
   # Mac localhost, so a sandbox worker could take the port and get the Notes.
   modelSocket = "${home}/.optchat/model.sock";
-  optchatConfig = (pkgs.formats.toml { }).generate "optchat-config.toml" {
+  optchatConfig = (pkgs.formats.toml { }).generate "optchat-config.toml" ({
+    backup.target = backupTarget;
+  } // lib.optionalAttrs cfg.localCompactor {
     compactor = {
       base_url = "http://localhost/v1";
       socket = modelSocket;
@@ -26,8 +29,7 @@ let
       tries = 8;
       target = 400;
     };
-    backup.target = backupTarget;
-  };
+  });
   modelServer = pkgs.writeShellScript "mneme-model-server" ''
     export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
     export MLX_VLM_PRELOAD_MODEL=${lib.escapeShellArg model}
@@ -53,36 +55,51 @@ let
   '';
 in
 {
-  home.file = {
-    ".optchat/config.toml".source = optchatConfig;
-    ".local/bin/mneme-model-server".source = modelServer;
-    ".local/bin/mneme-backup".source = backup;
-    ".local/bin/optchat".source = wrapper "optchat" "" [ "${mnemeSource}/bin/optchat" ];
-    ".local/bin/optchatd".source = daemon;
-    ".local/bin/optchat-claude".source = wrapper "optchat-claude" "" [ "${mnemeSource}/bin/optchat-claude" ];
-    ".local/bin/optchat-pi".source = piClient;
+  options.mneme.localCompactor = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    description = ''
+      Use the local model Compactor, with its server and the Pi client.
+      Without it, optchatd is model-free.
+    '';
   };
 
-  launchd.agents.mneme-backup = {
-    enable = true;
-    config = {
-      ProgramArguments = [ "${backup}" ];
-      StartCalendarInterval = [ { Hour = 12; Minute = 30; } ];
-      # Time to start optchatd again after a SIGTERM.
-      ExitTimeOut = 90;
-      StandardOutPath = "${home}/Library/Logs/mneme-backup.log";
-      StandardErrorPath = "${home}/Library/Logs/mneme-backup.log";
+  config = {
+    home.file = lib.mkMerge [
+      {
+        ".optchat/config.toml".source = optchatConfig;
+        ".local/bin/mneme-backup".source = backup;
+        ".local/bin/optchat".source = wrapper "optchat" "" [ "${mnemeSource}/bin/optchat" ];
+        ".local/bin/optchatd".source = daemon;
+        ".local/bin/optchat-claude".source = wrapper "optchat-claude" "" [ "${mnemeSource}/bin/optchat-claude" ];
+      }
+      (lib.mkIf cfg.localCompactor {
+        ".local/bin/mneme-model-server".source = modelServer;
+        ".local/bin/optchat-pi".source = piClient;
+      })
+    ];
+
+    launchd.agents.mneme-backup = {
+      enable = true;
+      config = {
+        ProgramArguments = [ "${backup}" ];
+        StartCalendarInterval = [ { Hour = 12; Minute = 30; } ];
+        # Time to start optchatd again after a SIGTERM.
+        ExitTimeOut = 90;
+        StandardOutPath = "${home}/Library/Logs/mneme-backup.log";
+        StandardErrorPath = "${home}/Library/Logs/mneme-backup.log";
+      };
     };
-  };
 
-  launchd.agents.optchatd = {
-    enable = true;
-    config = {
-      ProgramArguments = [ "${daemon}" ];
-      RunAtLoad = true;
-      KeepAlive = true;
-      StandardOutPath = log;
-      StandardErrorPath = log;
+    launchd.agents.optchatd = {
+      enable = true;
+      config = {
+        ProgramArguments = [ "${daemon}" ];
+        RunAtLoad = true;
+        KeepAlive = true;
+        StandardOutPath = log;
+        StandardErrorPath = log;
+      };
     };
   };
 }

@@ -41,7 +41,6 @@ in
       gnu-prefixed
       pkgs.ack
       pkgs.asciinema
-      pkgs.atuin
       pkgs.coreutils-prefixed
       pkgs.difftastic
       pkgs.diskus
